@@ -6,6 +6,7 @@ import { StockService } from './stock.service';
 import { AppError } from '../utils/appError';
 import { sendOrderConfirmationEmail, buildOrderConfirmationInput } from '../utils/emailNotifications';
 import Logger from '../utils/logger';
+import { sendOrderStatusMessage } from '../utils/whatsapp';
 import { notifyOrderPlaced, notifyOrderStatus } from './customerNotifications';
 
 // Minimum seconds between confirmation-email resends for the same order.
@@ -156,6 +157,15 @@ export class OrderService {
       }
     }
     await notifyOrderStatus(order);
+    // WhatsApp only on a real change, and only for online orders (in-store sales are billed as delivered).
+    const phone = order.shippingAddress?.phone;
+    if (status !== previousStatus && order.channel !== 'OFFLINE' && phone) {
+      try {
+        await sendOrderStatusMessage(phone, { status, invoiceNumber: order.invoiceNumber, orderId: String(order._id) });
+      } catch (error) {
+        Logger.error(`Order status WhatsApp for ${order.invoiceNumber} failed: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
     return order;
   }
 

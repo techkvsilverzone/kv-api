@@ -77,6 +77,37 @@ export const WHATSAPP_TEMPLATES = {
     examples: ['12,450', 'INV-2026-000123', 'UPI'],
     button: { text: 'View order', url: `${SITE}/order/{{1}}`, example: `${SITE}/order/123` },
   },
+  orderShipped: {
+    name: 'kv_order_shipped',
+    category: 'UTILITY',
+    language: 'en',
+    when: 'To the customer when an online order is marked Shipped in the admin panel.',
+    body: 'Good news! Your KV Silver Zone order {{1}} has been shipped and is on its way to you. Tap below to see your order details.',
+    examples: ['INV-2026-000123'],
+    button: { text: 'View order', url: `${SITE}/order/{{1}}`, example: `${SITE}/order/123` },
+  },
+  orderDelivered: {
+    name: 'kv_order_delivered',
+    category: 'UTILITY',
+    language: 'en',
+    when: 'To the customer when an online order is marked Delivered in the admin panel.',
+    body:
+      'Your KV Silver Zone order {{1}} has been delivered. We hope you love it! ' +
+      'If anything is not right, call us on (+91) 88256 49680.',
+    examples: ['INV-2026-000123'],
+    button: { text: 'View order', url: `${SITE}/order/{{1}}`, example: `${SITE}/order/123` },
+  },
+  orderCancelled: {
+    name: 'kv_order_cancelled',
+    category: 'UTILITY',
+    language: 'en',
+    when: 'To the customer when an online order is marked Cancelled in the admin panel.',
+    body:
+      'Your KV Silver Zone order {{1}} has been cancelled. Any payment you made will be refunded to your original ' +
+      'payment method. For help, call us on (+91) 88256 49680.',
+    examples: ['INV-2026-000123'],
+    button: { text: 'View order', url: `${SITE}/order/{{1}}`, example: `${SITE}/order/123` },
+  },
   savingsPayment: {
     name: 'kv_savings_payment',
     category: 'UTILITY',

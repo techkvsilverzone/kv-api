@@ -271,6 +271,24 @@ export async function sendPaymentSuccessMessage(
   });
 }
 
+const ORDER_STATUS_TEMPLATES = { Shipped: 'orderShipped', Delivered: 'orderDelivered', Cancelled: 'orderCancelled' } as const;
+
+/**
+ * An online order moved to Shipped, Delivered or Cancelled: sent to the customer's phone from
+ * their shipping address. Other statuses have no message (skippedReason says so).
+ */
+export async function sendOrderStatusMessage(
+  phone: string,
+  input: { status: string; invoiceNumber: string; orderId: string },
+): Promise<WhatsAppSendResult> {
+  const template = ORDER_STATUS_TEMPLATES[input.status as keyof typeof ORDER_STATUS_TEMPLATES];
+  if (!template) return { sent: false, skippedReason: `no WhatsApp message for status ${input.status}` };
+  return sendTemplate(phone, template, `order_${input.status.toLowerCase()}`, {
+    params: [input.invoiceNumber],
+    buttonParam: input.orderId,
+  });
+}
+
 /** A savings installment was recorded — sent to the customer's phone. */
 export async function sendSavingsPaymentSuccess(
   phone: string,
