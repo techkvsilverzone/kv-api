@@ -22,6 +22,7 @@ import { InventoryController } from '../controllers/inventory.controller';
 import { GiftVoucherController } from '../controllers/giftVoucher.controller';
 import { SchemePlanController } from '../controllers/schemePlan.controller';
 import { IdProofController } from '../controllers/idProof.controller';
+import { ActivityReportService } from '../services/activityReport.service';
 import { protect, admin, adminOrStaff } from '../middlewares/auth.middleware';
 
 const filterConfigRepository = new FilterConfigRepository();
@@ -136,7 +137,7 @@ router.get('/silver-rates', protect, adminOrStaff, silverRateController.getAllRa
  *       403:
  *         $ref: '#/components/responses/Forbidden'
  */
-router.post('/silver-rates', protect, adminOrStaff, silverRateController.upsertRate);
+router.post('/silver-rates', protect, admin, silverRateController.upsertRate);
 
 /**
  * @openapi
@@ -232,7 +233,7 @@ router.get('/gold-rates', protect, adminOrStaff, goldRateController.getAllRates)
  *       403:
  *         $ref: '#/components/responses/Forbidden'
  */
-router.post('/gold-rates', protect, adminOrStaff, goldRateController.upsertRate);
+router.post('/gold-rates', protect, admin, goldRateController.upsertRate);
 
 /**
  * @openapi
@@ -484,7 +485,7 @@ router.get('/users', userController.getAllUsers);
  *       404:
  *         $ref: '#/components/responses/NotFound'
  */
-router.put('/users/:id', admin, userController.adminUpdateUser);
+router.put('/users/:id', userController.adminUpdateUser);
 
 /**
  * @openapi
@@ -606,7 +607,7 @@ router.put('/products/:id', productController.updateProduct);
  *       404:
  *         $ref: '#/components/responses/NotFound'
  */
-router.delete('/products/:id', productController.deleteProduct);
+router.delete('/products/:id', admin, productController.deleteProduct);
 
 /**
  * @openapi
@@ -1087,7 +1088,7 @@ router.get('/coupons', couponController.getAllCoupons);
  *       409:
  *         $ref: '#/components/responses/Conflict'
  */
-router.post('/coupons', couponController.createCoupon);
+router.post('/coupons', admin, couponController.createCoupon);
 
 /**
  * @openapi
@@ -1126,7 +1127,7 @@ router.post('/coupons', couponController.createCoupon);
  *       404:
  *         $ref: '#/components/responses/NotFound'
  */
-router.put('/coupons/:id', couponController.updateCoupon);
+router.put('/coupons/:id', admin, couponController.updateCoupon);
 
 /**
  * @openapi
@@ -1153,7 +1154,7 @@ router.put('/coupons/:id', couponController.updateCoupon);
  *       404:
  *         $ref: '#/components/responses/NotFound'
  */
-router.delete('/coupons/:id', couponController.deleteCoupon);
+router.delete('/coupons/:id', admin, couponController.deleteCoupon);
 
 /**
  * @openapi
@@ -1207,7 +1208,7 @@ router.get('/metal-rates', metalRateController.getAllRates);
  *       403:
  *         $ref: '#/components/responses/Forbidden'
  */
-router.post('/metal-rates', metalRateController.upsertRate);
+router.post('/metal-rates', admin, metalRateController.upsertRate);
 
 /**
  * @openapi
@@ -2096,7 +2097,7 @@ router.get('/delivery-config', async (_req: Request, res: Response, next: NextFu
  *       403:
  *         $ref: '#/components/responses/Forbidden'
  */
-router.put('/delivery-config', async (req: Request, res: Response, next: NextFunction) => {
+router.put('/delivery-config', admin, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const body = req.body ?? {};
     const zones: Array<'chennai' | 'otherDistrict' | 'otherState'> = ['chennai', 'otherDistrict', 'otherState'];
@@ -2206,7 +2207,7 @@ router.get('/stall-config', async (_req: Request, res: Response, next: NextFunct
  *       403:
  *         $ref: '#/components/responses/Forbidden'
  */
-router.put('/stall-config', async (req: Request, res: Response, next: NextFunction) => {
+router.put('/stall-config', admin, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const body = req.body ?? {};
     if (typeof body.active !== 'boolean') {
@@ -2280,7 +2281,7 @@ router.get('/invoice-config', async (_req: Request, res: Response, next: NextFun
  *       403:
  *         $ref: '#/components/responses/Forbidden'
  */
-router.put('/invoice-config', async (req: Request, res: Response, next: NextFunction) => {
+router.put('/invoice-config', admin, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const body = req.body ?? {};
     const fields: Array<'companyName' | 'gstin' | 'companyAddress' | 'companyPhone' | 'companyEmail'> = [
@@ -2360,7 +2361,7 @@ router.put('/invoice-config', async (req: Request, res: Response, next: NextFunc
  *       403:
  *         $ref: '#/components/responses/Forbidden'
  */
-router.post('/whatsapp/broadcast', async (req: Request, res: Response, next: NextFunction) => {
+router.post('/whatsapp/broadcast', admin, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const message = typeof req.body?.message === 'string' ? req.body.message.trim() : '';
     if (!message) {
@@ -2627,5 +2628,67 @@ router.put('/scheme-plans/:id', admin, schemePlanController.updatePlan);
  *         $ref: '#/components/responses/NotFound'
  */
 router.delete('/scheme-plans/:id', admin, schemePlanController.deletePlan);
+
+const activityReportService = new ActivityReportService();
+
+/**
+ * @swagger
+ * /admin/reports/activity:
+ *   get:
+ *     summary: Download the activity report (Excel, one tab per activity) for an IST date range (admin)
+ *     tags: [Admin]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - { in: query, name: from, schema: { type: string, format: date }, description: 'YYYY-MM-DD, default today (IST)' }
+ *       - { in: query, name: to, schema: { type: string, format: date }, description: 'YYYY-MM-DD, default = from' }
+ *     responses:
+ *       200:
+ *         description: The .xlsx workbook
+ *         content:
+ *           application/vnd.openxmlformats-officedocument.spreadsheetml.sheet: {}
+ *       400: { description: Bad date range }
+ *       403: { description: Not an admin }
+ */
+router.get('/reports/activity', admin, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const range = activityReportService.resolveRange(req.query.from, req.query.to);
+    const { buffer, filename } = await activityReportService.build(range);
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.send(buffer);
+  } catch (error) {
+    next(error);
+  }
+});
+
+/**
+ * @swagger
+ * /admin/reports/activity/send:
+ *   post:
+ *     summary: Email the activity report to every admin and WhatsApp it to the admin number now (admin)
+ *     tags: [Admin]
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               from: { type: string, format: date }
+ *               to: { type: string, format: date }
+ *     responses:
+ *       200: { description: 'Who it went to: { emailedTo, whatsappSent, summary }' }
+ *       403: { description: Not an admin }
+ */
+router.post('/reports/activity/send', admin, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const range = activityReportService.resolveRange(req.body?.from, req.body?.to);
+    res.status(200).json(await activityReportService.send(range));
+  } catch (error) {
+    next(error);
+  }
+});
 
 export default router;

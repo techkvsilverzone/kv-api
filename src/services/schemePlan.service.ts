@@ -1,9 +1,9 @@
 import { FLEXIBLE_INTEREST_PERCENT } from '../utils/flexibleInterest';
 import { SchemePlanRepository } from '../repositories/schemePlan.repository';
-import { ISchemeHamper, ISchemePlan, SchemeType } from '../domain/savings';
+import { ISchemeHamper, ISchemePlan, ISchemeTier, SchemeType } from '../domain/savings';
 import { AppError } from '../utils/appError';
 
-const SCHEME_TYPES: SchemeType[] = ['GOLD_11_1', 'SILVER_11_1', 'DIWALI', 'GOLD_INCOME', 'SILVER_DEPOSIT', 'SILVER_SMART'];
+const SCHEME_TYPES: SchemeType[] = ['GOLD_11_1', 'SILVER_11_1', 'DIWALI', 'GOLD_INCOME', 'SILVER_DEPOSIT', 'SILVER_SMART', 'GOLD_SMART'];
 const METALS = ['GOLD', 'SILVER'];
 const REDEMPTION_MODES = ['GOODS_ONLY', 'CASH_ALLOWED'];
 const PAYMENT_MODES = ['FIXED', 'FLEXIBLE'];
@@ -30,9 +30,34 @@ function parseHamper(input: any): ISchemeHamper | undefined {
   };
 }
 
-/** FLEXIBLE plans carry their month-by-month interest % so clients show the one table. */
+/** FLEXIBLE plans carry their month-by-month bonus % (of the amount paid) so clients show the one table. */
 const withInterestTable = (plan: ISchemePlan) =>
-  plan.paymentMode === 'FLEXIBLE' ? { ...plan, monthlyInterestPercent: FLEXIBLE_INTEREST_PERCENT } : plan;
+  plan.paymentMode === 'FLEXIBLE'
+    ? { ...plan, monthlyInterestPercent: plan.monthlyInterestPercents?.length ? plan.monthlyInterestPercents : FLEXIBLE_INTEREST_PERCENT }
+    : plan;
+
+const nonNegativeOrNull = (value: unknown, field: string): number | null => {
+  if (value === undefined || value === null || value === '') return null;
+  const n = Number(value);
+  if (!Number.isFinite(n) || n < 0) throw new AppError(`${field} must be a non-negative number`, 400);
+  return n;
+};
+
+function parseTiers(input: unknown): ISchemeTier[] {
+  if (!Array.isArray(input)) throw new AppError('tiers must be an array', 400);
+  return input.map((t: any) => {
+    const amount = Number(t?.amount);
+    if (!Number.isInteger(amount) || amount < 100) {
+      throw new AppError('Each tier amount must be a whole number of at least 100', 400);
+    }
+    return {
+      amount,
+      goldValue: nonNegativeOrNull(t.goldValue, 'tiers.goldValue'),
+      silverGrams: nonNegativeOrNull(t.silverGrams, 'tiers.silverGrams'),
+      imageUrl: t.imageUrl ? String(t.imageUrl).trim() : null,
+    };
+  });
+}
 
 export class SchemePlanService {
   private repository: SchemePlanRepository;
@@ -100,13 +125,13 @@ export class SchemePlanService {
       update.bonusMonths = bonusMonths;
     }
 
-    // Item 4: FLEXIBLE plans (KV Smart Purchase Plan) have no fixed denominations at all — the
-    // customer picks an amount per payment instead — so an empty array is valid for them, unlike
-    // every FIXED plan which must publish at least one.
-    const isFlexiblePayload = data.paymentMode === 'FLEXIBLE';
-    if (data.monthlyAmounts !== undefined) {
-      if (!Array.isArray(data.monthlyAmounts) || (!isFlexiblePayload && data.monthlyAmounts.length === 0)) {
-        throw new AppError('monthlyAmounts must be a non-empty array', 400);
+    // An empty list is valid: FLEXIBLE plans take any amount per payment, and (2026-12) a FIXED
+    // plan with no list lets the customer pick any whole monthly amount >= minPaymentAmount.
+    if (data.tiers !== undefined) {
+      update.tiers = parseTiers(data.tiers);
+    } else if (data.monthlyAmounts !== undefined) {
+      if (!Array.isArray(data.monthlyAmounts)) {
+        throw new AppError('monthlyAmounts must be an array', 400);
       }
       const amounts = data.monthlyAmounts.map((a: unknown) => Number(a));
       if (amounts.some((a: number) => !Number.isInteger(a) || a < 1000)) {
@@ -176,6 +201,22 @@ export class SchemePlanService {
 
     if (data.hamper !== undefined) {
       update.hamper = parseHamper(data.hamper);
+    }
+
+    const percents = data.monthlyInterestPercents ?? data.monthlyInterestPercent;
+    if (percents !== undefined) {
+      if (percents === null) {
+        update.monthlyInterestPercents = null;
+      } else {
+        if (!Array.isArray(percents) || percents.length === 0) {
+          throw new AppError('monthlyInterestPercent must be a non-empty array of percentages', 400);
+        }
+        const values = percents.map((p: unknown) => Number(p));
+        if (values.some((p: number) => !Number.isFinite(p) || p < 0 || p > 100)) {
+          throw new AppError('Each monthly bonus % must be between 0 and 100', 400);
+        }
+        update.monthlyInterestPercents = values;
+      }
     }
 
     if (data.sortOrder !== undefined) update.sortOrder = Number(data.sortOrder);

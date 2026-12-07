@@ -116,12 +116,67 @@ describe('SavingsService — enroll (plan-driven)', () => {
       expect.objectContaining({
         bonusAmount: 0,
         maturityBenefits: {
+          fixedGoldValue: null,
+          goldCoinValue: null,
           silverGrams: 30,
           giftsValue: 2500,
           gifts: ['Crackers Box', 'Sweets and Snacks'],
         },
       }),
     );
+  });
+
+  it('snapshots a Deepavali tier: fixed gold value and its own silver grams', async () => {
+    jest.spyOn(SchemePlanRepository.prototype, 'findByType').mockResolvedValue({
+      _id: newPlanId(),
+      type: 'DIWALI',
+      isActive: true,
+      name: 'Deepavali Grand Savings Scheme 2027',
+      durationMonths: 11,
+      bonusMonths: 0,
+      monthlyAmounts: [3000, 5000],
+      tiers: [
+        { amount: 3000, goldValue: 31500, silverGrams: 10 },
+        { amount: 5000, goldValue: 52000, silverGrams: 20 },
+      ],
+      hamper: { gifts: ['Sweets & Snacks', 'Crackers', 'Gift (any one)'] },
+    } as never);
+    const createSpy = jest.spyOn(SavingsRepository.prototype, 'create').mockResolvedValue({} as never);
+    jest.spyOn(OtpService.prototype, 'verifyEnrollmentOtp').mockResolvedValue(undefined);
+
+    await new SavingsService().enroll('u1', { schemeType: 'DIWALI', monthlyAmount: 5000 });
+
+    expect(createSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        monthlyAmount: 5000,
+        maturityBenefits: expect.objectContaining({ fixedGoldValue: 52000, goldCoinValue: 52000, silverGrams: 20 }),
+      }),
+    );
+  });
+
+  it('takes any whole monthly amount from the floor when a FIXED plan lists none', async () => {
+    jest.spyOn(SchemePlanRepository.prototype, 'findByType').mockResolvedValue({
+      _id: newPlanId(),
+      type: 'SILVER_11_1',
+      isActive: true,
+      metal: 'SILVER',
+      name: 'Silver Purchase Plan',
+      durationMonths: 11,
+      bonusMonths: 1,
+      paymentMode: 'FIXED',
+      monthlyAmounts: [],
+      tiers: [],
+      minPaymentAmount: 1000,
+    } as never);
+    const createSpy = jest.spyOn(SavingsRepository.prototype, 'create').mockResolvedValue({} as never);
+    jest.spyOn(OtpService.prototype, 'verifyEnrollmentOtp').mockResolvedValue(undefined);
+    const service = new SavingsService();
+
+    await service.enroll('u1', { schemeType: 'SILVER_11_1', monthlyAmount: 2750 });
+    expect(createSpy).toHaveBeenCalledWith(expect.objectContaining({ monthlyAmount: 2750, bonusAmount: 2750 }));
+
+    await expect(service.enroll('u1', { schemeType: 'SILVER_11_1', monthlyAmount: 999 })).rejects.toThrow(/at least ₹1000/);
+    await expect(service.enroll('u1', { schemeType: 'SILVER_11_1', monthlyAmount: 1500.5 })).rejects.toThrow(/whole number/);
   });
 });
 
@@ -238,6 +293,25 @@ describe('SavingsService — Diwali redemption payout', () => {
         giftsValue: 2500,
         gifts: ['Crackers Box'],
       }),
+    );
+  });
+
+  it('pays a Deepavali tier its fixed gold value, converted at the day\'s gold rate', async () => {
+    jest.spyOn(SavingsRepository.prototype, 'findById').mockResolvedValue({
+      ...diwaliScheme(),
+      maturityBenefits: { fixedGoldValue: 31500, goldCoinValue: 31500, silverGrams: 10, gifts: ['Crackers'] },
+    } as never);
+    jest.spyOn(SchemePlanRepository.prototype, 'findById').mockResolvedValue({ hamper: { gifts: ['Crackers'] } } as never);
+    jest.spyOn(PricingService.prototype, 'getCurrentRatePerGram').mockImplementation(async (metal: string) =>
+      metal === 'GOLD' ? 7875 : 100,
+    );
+    const setSpy = jest.spyOn(SavingsRepository.prototype, 'setMaturityBenefits').mockResolvedValue({} as never);
+
+    await new SavingsService().computeDiwaliRedemption('s1');
+
+    expect(setSpy).toHaveBeenCalledWith(
+      's1',
+      expect.objectContaining({ fixedGoldValue: 31500, goldCoinValue: 31500, goldGrams: 4, silverGrams: 10, silverValue: 1000 }),
     );
   });
 

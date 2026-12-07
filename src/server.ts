@@ -8,6 +8,7 @@ import { scheduleDailyIST } from './utils/scheduler';
 import { RateGuardService } from './services/rateGuard.service';
 import { SavingsReminderService } from './services/savingsReminder.service';
 import { BirthdayWishService } from './services/birthdayWish.service';
+import { ActivityReportService } from './services/activityReport.service';
 
 const PORT = config.port;
 
@@ -68,6 +69,10 @@ connectPostgres()
       () => birthdayWishService.runDailyWishes(new Date()).then(() => undefined),
       'birthday-anniversary-wishes',
     );
+
+    // Business item 16: the day's activity workbook to admins' email + WhatsApp at 9 PM IST.
+    const activityReportService = new ActivityReportService();
+    scheduleDailyIST(21, 0, () => activityReportService.sendDaily(), 'activity-report');
 
     server = app.listen(PORT, () => {
       Logger.info(`Server is running on http://localhost:${PORT} in ${config.nodeEnv} mode`);

@@ -60,8 +60,8 @@ export const admin = (req: AuthRequest, res: Response, next: NextFunction) => {
   }
 };
 
-// The mandatory daily metal-rate update (and its lock status) must be clearable by staff,
-// not just full admins — the RateUpdateGate is shown to admin AND staff.
+// Routine shop work (orders, products, customers, in-store sales, cash installments) is open to
+// staff. Rates, deletes, scheme edits, coupons and store settings are admin-only (2026-12-07).
 export const adminOrStaff = (req: AuthRequest, res: Response, next: NextFunction) => {
   if (req.user && (req.user.isAdmin || req.user.role === 'staff')) {
     next();

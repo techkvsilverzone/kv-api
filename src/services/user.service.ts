@@ -99,6 +99,21 @@ export class UserService {
     return toUserResponse(user);
   }
 
+  /** Staff editing a customer from the admin panel: contact details only, never another staff/admin. */
+  public async staffUpdateCustomer(userId: string, data: any) {
+    const target = await this.userRepository.findById(userId);
+    if (!target) throw new AppError('User not found', 404);
+    if (target.isAdmin || target.role === 'staff') {
+      throw new AppError('Only an admin can edit staff or admin accounts', 403);
+    }
+    const STAFF_EDITABLE = ['name', 'email', 'phone', 'dateOfBirth', 'anniversaryDate'] as const;
+    const changes: Record<string, unknown> = {};
+    for (const key of STAFF_EDITABLE) {
+      if (data?.[key] !== undefined) changes[key] = data[key];
+    }
+    return this.updateProfile(userId, changes);
+  }
+
   /**
    * A customer editing their own account (`PUT /users/me`). Only these fields are theirs to
    * set — `isAdmin`, `role`, `isActive`, `phoneVerified` and `passwordHash` must never pass

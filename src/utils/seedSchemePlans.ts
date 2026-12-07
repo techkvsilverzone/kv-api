@@ -76,7 +76,7 @@ const PLAN_SEEDS: Array<Partial<ISchemePlan> & { type: SchemeType }> = [
     // configurable via `minPaymentAmount` on the Scheme Plans panel; redeemable for silver
     // articles/bars only.
     type: 'SILVER_SMART',
-    name: 'KV Smart Purchase Plan',
+    name: 'KV Silver Smart Plan',
     description: 'Pay any amount, any time, as often as you like — for 11 months from enrollment. Every payment converts to silver grams at that day\'s rate. Redeemable for silver articles or bars only.',
     isActive: true,
     metal: 'SILVER',
@@ -90,6 +90,24 @@ const PLAN_SEEDS: Array<Partial<ISchemePlan> & { type: SchemeType }> = [
     earlyExitPenaltyPercent: 10,
     redemptionMode: 'GOODS_ONLY',
     sortOrder: 4,
+  },
+  {
+    // 2026-12-07: the gold twin of the Smart plan; bonus is % of the amount paid, in rupees.
+    type: 'GOLD_SMART',
+    name: 'KV Gold Smart Plan',
+    description: 'Pay any amount, any time, as often as you like — for 11 months from enrollment. Every payment converts to gold grams at that day\'s rate, and earns a bonus on the amount paid, credited when the plan completes.',
+    isActive: true,
+    metal: 'GOLD',
+    durationMonths: 11,
+    bonusMonths: 0,
+    paymentMode: 'FLEXIBLE',
+    monthlyAmounts: [],
+    minPaymentAmount: 100,
+    passbookPrefix: 'GSM',
+    paymentDueDayOfMonth: 10,
+    earlyExitPenaltyPercent: 10,
+    redemptionMode: 'GOODS_ONLY',
+    sortOrder: 5,
   },
 ];
 

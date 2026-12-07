@@ -443,8 +443,8 @@ export class PricingService {
       deliveryFee = Number(deliveryConfig[deliveryZone]) || 0;
     }
 
-    // 4. Optional gift wrap: a flat fee the server owns, never the client's figure.
-    const giftWrap = input.giftWrap === true;
+    // 4. Gift wrap is withdrawn (2026-12-07): ignored even if an old client still sends it.
+    const giftWrap = false;
     const giftWrapFee = giftWrap ? GIFT_WRAP_FEE : 0;
 
     const grandTotal = Math.max(0, round2(subtotal - discount + taxAmount + deliveryFee + giftWrapFee));

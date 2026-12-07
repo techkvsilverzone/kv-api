@@ -41,15 +41,29 @@ const getAsCustomer = (url: string) => request(app).get(url).set('x-test-user', 
 describe('Admin panel access — staff mirrors admin except inventory and savings modify/delete', () => {
   afterEach(() => jest.restoreAllMocks());
 
-  it('allows a staff user to POST /admin/silver-rates', async () => {
+  it('refuses a staff user on POST /admin/silver-rates and /admin/gold-rates (admin-only, 2026-12-07)', async () => {
     jest.spyOn(SilverRateService.prototype, 'upsertRate').mockResolvedValue(rate as never);
 
     const res = await request(app)
       .post('/api/v1/admin/silver-rates')
       .set('x-test-user', JSON.stringify({ isAdmin: false, role: 'staff' }))
       .send({ ratePerGram: 100, purity: 'Silver' });
+    expect(res.status).toBe(403);
 
-    expect(res.status).toBe(201);
+    const gold = await request(app)
+      .post('/api/v1/admin/gold-rates')
+      .set('x-test-user', JSON.stringify({ isAdmin: false, role: 'staff' }))
+      .send({ ratePerGram: 100 });
+    expect(gold.status).toBe(403);
+  });
+
+  it('refuses a staff user on product, coupon and category deletes', async () => {
+    const staff = JSON.stringify({ isAdmin: false, role: 'staff' });
+    for (const path of ['/api/v1/admin/products/1', '/api/v1/admin/coupons/1', '/api/v1/products/categories/Coins']) {
+      // eslint-disable-next-line no-await-in-loop
+      const res = await request(app).delete(path).set('x-test-user', staff);
+      expect(res.status).toBe(403);
+    }
   });
 
   it('allows a staff user to GET /admin/rate-status', async () => {

@@ -1,4 +1,4 @@
-import { ISchemePlan, SchemeType } from '../domain/savings';
+import { ISchemePlan, ISchemeTier, SchemeType } from '../domain/savings';
 import { query, queryOne, queryRows, withTransaction } from '../infrastructure/postgres/pool';
 import {
   toBigIntParam,
@@ -34,6 +34,7 @@ interface SchemePlanRow {
   sort_order: number;
   created_at: Date | null;
   updated_at: Date | null;
+  monthly_interest_percents: unknown;
   monthly_amounts: unknown;
 }
 
@@ -59,6 +60,16 @@ const mapHamper = (row: SchemePlanRow): ISchemePlan['hamper'] => {
   };
 };
 
+const tiersOf = (row: SchemePlanRow): ISchemeTier[] =>
+  Array.isArray(row.monthly_amounts)
+    ? (row.monthly_amounts as Record<string, unknown>[]).map((t) => ({
+        amount: toNum(t.amount),
+        goldValue: toNumOrNull(t.goldValue),
+        silverGrams: toNumOrNull(t.silverGrams),
+        imageUrl: (t.imageUrl as string | null) ?? null,
+      }))
+    : [];
+
 const mapPlan = (row: SchemePlanRow): ISchemePlan => ({
   _id: String(row.id),
   type: row.type as SchemeType,
@@ -69,9 +80,11 @@ const mapPlan = (row: SchemePlanRow): ISchemePlan => ({
   durationMonths: toNum(row.duration_months),
   bonusMonths: toNum(row.bonus_months),
   paymentMode: (row.payment_mode as ISchemePlan['paymentMode']) || 'FIXED',
-  monthlyAmounts: Array.isArray(row.monthly_amounts)
-    ? (row.monthly_amounts as unknown[]).map((v) => toNum(v))
-    : [],
+  monthlyAmounts: tiersOf(row).map((t) => t.amount),
+  tiers: tiersOf(row),
+  monthlyInterestPercents: Array.isArray(row.monthly_interest_percents)
+    ? (row.monthly_interest_percents as unknown[]).map((v) => toNum(v))
+    : null,
   minPaymentAmount: toNumOrNull(row.min_payment_amount),
   passbookPrefix: row.passbook_prefix,
   paymentDueDayOfMonth: toNum(row.payment_due_day_of_month, 10),
@@ -90,10 +103,15 @@ const SELECT = `
     p.bonus_months, p.payment_mode, p.min_payment_amount, p.passbook_prefix, p.payment_due_day_of_month,
     p.early_exit_penalty_percent, p.max_consecutive_missed_months, p.redemption_mode,
     p.gold_coin_purity, p.silver_coin_grams, p.gifts_value, p.gifts, p.sort_order,
-    p.created_at, p.updated_at,
+    p.created_at, p.updated_at, p.monthly_interest_percents::float8[] AS monthly_interest_percents,
     COALESCE(
       (
-        SELECT json_agg(a.amount::float8 ORDER BY a.sort_order, a.amount)
+        SELECT json_agg(
+          json_build_object(
+            'amount', a.amount::float8, 'goldValue', a.gold_value::float8,
+            'silverGrams', a.silver_grams::float8, 'imageUrl', a.image_url
+          ) ORDER BY a.sort_order, a.amount
+        )
         FROM scheme_plan_monthly_amounts a
         WHERE a.scheme_plan_id = p.id
       ),
@@ -118,6 +136,7 @@ const COLUMNS: Record<string, string> = {
   maxConsecutiveMissedMonths: 'max_consecutive_missed_months',
   redemptionMode: 'redemption_mode',
   sortOrder: 'sort_order',
+  monthlyInterestPercents: 'monthly_interest_percents',
 };
 
 /** Flatten the nested hamper into its column assignments. */
@@ -188,7 +207,7 @@ export class SchemePlanRepository {
       );
 
       const id = String(inserted.rows[0].id);
-      await this.replaceMonthlyAmounts(client, id, data.monthlyAmounts);
+      await this.replaceMonthlyAmounts(client, id, data.tiers ?? data.monthlyAmounts?.map((amount) => ({ amount })));
       return id;
     });
 
@@ -229,8 +248,11 @@ export class SchemePlanRepository {
         );
       }
 
-      if (data.monthlyAmounts !== undefined) {
-        await this.replaceMonthlyAmounts(client, planId, data.monthlyAmounts);
+      if (data.tiers !== undefined) {
+        await this.replaceMonthlyAmounts(client, planId, data.tiers);
+      } else if (data.monthlyAmounts !== undefined) {
+        // Amounts alone keep the tier details already stored for an amount that stays.
+        await this.replaceMonthlyAmounts(client, planId, data.monthlyAmounts.map((amount) => ({ amount })), true);
       }
 
       return true;
@@ -256,23 +278,35 @@ export class SchemePlanRepository {
   private async replaceMonthlyAmounts(
     client: { query: (text: string, params?: unknown[]) => Promise<unknown> },
     planId: string,
-    amounts: number[] | undefined,
+    tiers: ISchemeTier[] | undefined,
+    keepTierDetails = false,
   ): Promise<void> {
-    await client.query('DELETE FROM scheme_plan_monthly_amounts WHERE scheme_plan_id = $1', [
-      planId,
-    ]);
-    if (!Array.isArray(amounts)) return;
-
     // De-duplicated because (scheme_plan_id, amount) is unique — the Mongo array
     // tolerated repeats, so a payload with one is normalised rather than rejected.
-    const unique = [...new Set(amounts.map((a) => Number(a)).filter((a) => Number.isFinite(a)))];
+    const seen = new Set<number>();
+    const unique = (tiers ?? []).filter((t) => {
+      const amount = Number(t.amount);
+      if (!Number.isFinite(amount) || seen.has(amount)) return false;
+      seen.add(amount);
+      return true;
+    });
 
-    for (const [index, amount] of unique.entries()) {
+    await client.query(
+      'DELETE FROM scheme_plan_monthly_amounts WHERE scheme_plan_id = $1 AND NOT (amount = ANY($2::numeric[]))',
+      [planId, [...seen]],
+    );
+
+    for (const [index, tier] of unique.entries()) {
       // eslint-disable-next-line no-await-in-loop
       await client.query(
-        `INSERT INTO scheme_plan_monthly_amounts (scheme_plan_id, amount, sort_order)
-         VALUES ($1, $2, $3)`,
-        [planId, amount, index],
+        `INSERT INTO scheme_plan_monthly_amounts (scheme_plan_id, amount, sort_order, gold_value, silver_grams, image_url)
+         VALUES ($1, $2, $3, $4, $5, $6)
+         ON CONFLICT (scheme_plan_id, amount) DO UPDATE SET sort_order = EXCLUDED.sort_order${
+           keepTierDetails
+             ? ''
+             : ', gold_value = EXCLUDED.gold_value, silver_grams = EXCLUDED.silver_grams, image_url = EXCLUDED.image_url'
+         }`,
+        [planId, Number(tier.amount), index, tier.goldValue ?? null, tier.silverGrams ?? null, tier.imageUrl ?? null],
       );
     }
   }

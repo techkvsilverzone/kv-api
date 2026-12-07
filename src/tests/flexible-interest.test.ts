@@ -25,4 +25,12 @@ describe('KV Smart monthly interest', () => {
     expect(flexibleInterestPercent(start, d('2026-05-10'))).toBe(5);
     expect(flexibleInterestPercent(start, d('2026-11-10'))).toBe(1);
   });
+
+  it("uses a plan's admin-set table, falling back to the default when empty", () => {
+    const start = d('2026-01-10');
+    expect(flexibleInterestPercent(start, d('2026-02-10'), [9, 8, 2])).toBe(8);
+    expect(flexibleInterestPercent(start, d('2026-09-10'), [9, 8, 2])).toBe(2); // clamped to its last month
+    expect(flexibleInterestPercent(start, d('2026-01-10'), [])).toBe(7);
+    expect(flexibleInterestPercent(start, d('2026-01-10'), null)).toBe(7);
+  });
 });

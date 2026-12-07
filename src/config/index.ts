@@ -77,6 +77,8 @@ export const config = {
   /** UTILITY template "KV Silver Zone admin alert: {{1}}. Open the admin panel for details." */
   whatsappAdminTemplate: process.env.WHATSAPP_ADMIN_TEMPLATE || 'kv_admin_alert',
   whatsappAdminTemplateLanguage: process.env.WHATSAPP_ADMIN_TEMPLATE_LANGUAGE || 'en',
+  // Daily activity report: UTILITY template with a DOCUMENT header and one body parameter.
+  whatsappReportTemplate: process.env.WHATSAPP_REPORT_TEMPLATE || 'kv_activity_report',
   otpExpiryMinutes: Number(process.env.OTP_EXPIRY_MINUTES || 5),
   // Push notifications (FCM HTTP v1). A Firebase service-account key, as a file path or inline
   // JSON. Unset = push is skipped; the in-app notification inbox still works.

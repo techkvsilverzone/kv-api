@@ -39,7 +39,7 @@ describe('OrderRepository.create — channels', () => {
     expect(params[0]).toBeNull(); // user_id
     expect(params[2]).toBe('Delivered');
     expect(params[4]).toBe('Paid');
-    expect(params.slice(26)).toEqual(['OFFLINE', '9', 'Anna Nagar stall']);
+    expect(params.slice(26)).toEqual(['OFFLINE', '9', 'Anna Nagar stall', 'STORE']);
     expect(calls.find((c) => c.sql.includes('INSERT INTO orders'))!.sql).toContain("CASE WHEN $3 = 'Delivered' THEN NOW() END");
     expect(order).toMatchObject({ userId: null, channel: 'OFFLINE', soldBy: { _id: '9', name: 'Counter Staff' }, saleLocation: 'Stall' });
   });
@@ -57,6 +57,6 @@ describe('OrderRepository.create — channels', () => {
     const params = insertParams(calls);
     expect(params[0]).toBe('37');
     expect(params[4]).toBe('Paid');
-    expect(params.slice(26)).toEqual(['ONLINE', null, null]);
+    expect(params.slice(26)).toEqual(['ONLINE', null, null, 'WEB']);
   });
 });

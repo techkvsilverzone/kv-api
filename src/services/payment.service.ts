@@ -73,7 +73,7 @@ export class PaymentService {
    * confirm the amount actually charged matches, reserve stock atomically, and
    * persist server-computed totals. Any client price/total is ignored.
    */
-  public async verifyAndCreateOrder(userId: string, payload: any): Promise<any> {
+  public async verifyAndCreateOrder(userId: string, payload: any, source: 'WEB' | 'APP' = 'WEB'): Promise<any> {
     const { razorpayOrderId, razorpayPaymentId, razorpaySignature, orderData } = payload;
 
     if (!orderData || !Array.isArray(orderData.items) || orderData.items.length === 0) {
@@ -123,6 +123,7 @@ export class PaymentService {
         items: breakdown.items,
         shippingAddress: orderData.shippingAddress,
         paymentMethod: orderData.paymentMethod,
+        source,
         status: isCod ? 'Pending' : 'Processing',
         razorpayPaymentId: razorpayPaymentId || null,
         razorpayOrderId: razorpayOrderId || null,

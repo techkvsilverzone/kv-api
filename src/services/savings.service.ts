@@ -18,8 +18,10 @@ const round3 = (n: number) => Math.round(n * 1000) / 1000;
 /** Open for enrollment today — GOLD_INCOME/SILVER_DEPOSIT are lump-sum deposit schemes reserved
  * for a later phase. SILVER_SMART (item 4, "KV Smart Purchase Plan") is FLEXIBLE-mode: any
  * amount, any time, within the plan's duration window — see `applyPayment`/`createInstallmentOrder`. */
-const ENROLLABLE_TYPES: SchemeType[] = ['GOLD_11_1', 'SILVER_11_1', 'DIWALI', 'SILVER_SMART'];
-const ALL_SCHEME_TYPES: SchemeType[] = ['GOLD_11_1', 'SILVER_11_1', 'DIWALI', 'GOLD_INCOME', 'SILVER_DEPOSIT', 'SILVER_SMART'];
+const ENROLLABLE_TYPES: SchemeType[] = ['GOLD_11_1', 'SILVER_11_1', 'DIWALI', 'SILVER_SMART', 'GOLD_SMART'];
+const ALL_SCHEME_TYPES: SchemeType[] = ['GOLD_11_1', 'SILVER_11_1', 'DIWALI', 'GOLD_INCOME', 'SILVER_DEPOSIT', 'SILVER_SMART', 'GOLD_SMART'];
+/** Floor for a FIXED plan that publishes no amount list (customer picks a whole-rupee amount). */
+const DEFAULT_OPEN_AMOUNT_MIN = 1000;
 
 export class SavingsService {
   private savingsRepository: SavingsRepository;
@@ -85,6 +87,13 @@ export class SavingsService {
     let monthlyAmount: number;
     if (plan.paymentMode === 'FLEXIBLE') {
       monthlyAmount = plan.minPaymentAmount ?? 100;
+    } else if (plan.monthlyAmounts.length === 0) {
+      // 2026-12: Gold/Silver Purchase Plans take any whole amount from the plan's floor.
+      monthlyAmount = Number(data.monthlyAmount);
+      const min = plan.minPaymentAmount ?? DEFAULT_OPEN_AMOUNT_MIN;
+      if (!Number.isInteger(monthlyAmount) || monthlyAmount < min) {
+        throw new AppError(`monthlyAmount must be a whole number of at least ₹${min}`, 400);
+      }
     } else {
       monthlyAmount = Number(data.monthlyAmount);
       if (!plan.monthlyAmounts.includes(monthlyAmount)) {
@@ -103,11 +112,15 @@ export class SavingsService {
     // Diwali's gold portion is a VALUE, not a fixed weight — it's only known once
     // computeDiwaliRedemption runs (needs totalPaid, which doesn't exist yet at enrollment).
     // Snapshot just the fixed parts (gifts, silver coin weight) here for early display.
-    const maturityBenefits = plan.hamper
+    // Deepavali tiers (2026-12) fix the gold VALUE and silver grams per denomination at enrolment.
+    const tier = plan.tiers?.find((t) => t.amount === monthlyAmount);
+    const maturityBenefits = plan.hamper || tier?.goldValue != null
       ? {
-          silverGrams: plan.hamper.silverCoinGrams,
-          giftsValue: plan.hamper.giftsValue,
-          gifts: plan.hamper.gifts ?? [],
+          fixedGoldValue: tier?.goldValue ?? null,
+          goldCoinValue: tier?.goldValue ?? null,
+          silverGrams: tier?.silverGrams ?? plan.hamper?.silverCoinGrams,
+          giftsValue: plan.hamper?.giftsValue,
+          gifts: plan.hamper?.gifts ?? [],
         }
       : undefined;
 
@@ -216,8 +229,9 @@ export class SavingsService {
 
     const month = scheme.payments.length + 1;
     const materialWeight = metal ? round3(amount / rate) : 0;
-    // FLEXIBLE plans earn the month's interest % as extra metal at the same rate.
-    const interestPercent = isFlexible && metal ? flexibleInterestPercent(scheme.startDate, new Date()) : 0;
+    // FLEXIBLE plans earn the month's % of the amount paid as a rupee bonus (2026-12: kept as
+    // money, not converted to grams), paid on completion.
+    const interestPercent = isFlexible ? flexibleInterestPercent(scheme.startDate, new Date(), plan?.monthlyInterestPercents) : 0;
     const devidentAmount = round2((amount * interestPercent) / 100);
     const isFirstPayment = scheme.payments.length === 0 && !scheme.passbookNumber;
 
@@ -229,8 +243,8 @@ export class SavingsService {
         materialRate: rate,
         materialWeight,
         devidentAmount,
-        devidentMaterialRate: devidentAmount > 0 ? rate : 0,
-        devidentMaterialWeight: devidentAmount > 0 ? round3(devidentAmount / rate) : 0,
+        devidentMaterialRate: 0,
+        devidentMaterialWeight: 0,
         method: opts.method,
         razorpayOrderId: opts.razorpayOrderId,
         razorpayPaymentId: opts.razorpayPaymentId,
@@ -480,9 +494,12 @@ export class SavingsService {
       throw new AppError('This scheme must complete all its installments before the redemption payout can be computed', 400);
     }
     const plan = await this.getPlanForScheme(scheme);
-    const giftsValue = plan?.hamper?.giftsValue ?? 0;
-    const silverCoinGrams = plan?.hamper?.silverCoinGrams ?? 0;
-    const gifts = plan?.hamper?.gifts ?? [];
+    // The enrolment snapshot wins: plan-level hamper values have changed since (2026-12 tiers).
+    const snapshot = scheme.maturityBenefits;
+    const fixedGoldValue = snapshot?.fixedGoldValue ?? null;
+    const giftsValue = snapshot?.giftsValue ?? plan?.hamper?.giftsValue ?? 0;
+    const silverCoinGrams = snapshot?.silverGrams ?? plan?.hamper?.silverCoinGrams ?? 0;
+    const gifts = snapshot?.gifts?.length ? snapshot.gifts : plan?.hamper?.gifts ?? [];
 
     const [goldRate, silverRate] = await Promise.all([
       this.pricingService.getCurrentRatePerGram('GOLD'),
@@ -495,7 +512,7 @@ export class SavingsService {
 
     const totalValue = scheme.totalPaid + scheme.monthlyAmount;
     const silverValue = round2(silverCoinGrams * (silverRate ?? 0));
-    const goldValue = round2(totalValue - giftsValue - silverValue);
+    const goldValue = fixedGoldValue ?? round2(totalValue - giftsValue - silverValue);
     if (goldValue < 0) {
       throw new AppError(
         `Plan configuration error — giftsValue (₹${giftsValue}) + silver coin value (₹${silverValue}) exceed the total payout value (₹${totalValue})`,
@@ -505,6 +522,7 @@ export class SavingsService {
     const goldGrams = round3(goldValue / goldRate);
 
     const updated = await this.savingsRepository.setMaturityBenefits(schemeId, {
+      fixedGoldValue,
       goldCoinValue: goldValue,
       goldGrams,
       goldRatePerGram: goldRate,

@@ -187,9 +187,13 @@ export class UserController {
     }
   };
 
-  public adminUpdateUser = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  public adminUpdateUser = async (req: AuthRequest, res: Response, next: NextFunction): Promise<void> => {
     try {
-      const user = await this.userService.updateProfile(req.params.id as string, req.body);
+      const id = req.params.id as string;
+      // Staff may correct a customer's details; roles, status and staff/admin accounts stay admin-only.
+      const user = req.user?.isAdmin
+        ? await this.userService.updateProfile(id, req.body)
+        : await this.userService.staffUpdateCustomer(id, req.body);
       res.status(200).json(user);
     } catch (error) {
       next(error);

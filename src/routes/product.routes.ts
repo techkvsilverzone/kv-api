@@ -233,7 +233,7 @@ router.post('/categories', protect, adminOrStaff, productController.createCatego
  *       403:
  *         $ref: '#/components/responses/Forbidden'
  */
-router.delete('/categories/:name', protect, adminOrStaff, productController.deleteCategory);
+router.delete('/categories/:name', protect, admin, productController.deleteCategory);
 
 /**
  * @openapi

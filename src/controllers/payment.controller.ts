@@ -33,7 +33,9 @@ export class PaymentController {
 
   public verifyPayment = async (req: AuthRequest, res: Response, next: NextFunction): Promise<void> => {
     try {
-      const order = await this.paymentService.verifyAndCreateOrder(req.user!._id.toString(), req.body);
+      // The Flutter app's HTTP client identifies as Dart; browsers don't. Label only, for reports.
+      const source = /dart/i.test(req.get('user-agent') ?? '') ? 'APP' : 'WEB';
+      const order = await this.paymentService.verifyAndCreateOrder(req.user!._id.toString(), req.body, source);
       res.status(200).json({
         success: true,
         orderId: order._id,

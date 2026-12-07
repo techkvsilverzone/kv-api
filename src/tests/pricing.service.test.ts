@@ -227,7 +227,7 @@ describe('PricingService.computeCheckout — gift wrap', () => {
 
   afterEach(() => jest.restoreAllMocks());
 
-  it('adds the flat server-owned fee after GST, and nothing without gift wrap', async () => {
+  it('ignores gift wrap now that it is withdrawn (2026-12-07)', async () => {
     jest.spyOn(service, 'getCurrentRatePerGram').mockResolvedValue(100);
     jest.spyOn(ProductRepository.prototype, 'findById').mockResolvedValue(product as never);
     jest.spyOn(PricingConfigRepository.prototype, 'getGstPercent').mockResolvedValue(3);
@@ -236,11 +236,9 @@ describe('PricingService.computeCheckout — gift wrap', () => {
     const wrapped = await service.computeCheckout({ items: [{ product: 'p1', quantity: 1 }], giftWrap: true });
 
     expect(plain.giftWrapFee).toBe(0);
-    expect(wrapped.giftWrap).toBe(true);
-    expect(wrapped.giftWrapFee).toBe(GIFT_WRAP_FEE);
-    expect(wrapped.taxAmount).toBeCloseTo(plain.taxAmount); // the fee is not taxed
-    expect(wrapped.grandTotal).toBeCloseTo(plain.grandTotal + 99);
-    expect(wrapped.amountInPaise).toBe(Math.round(wrapped.grandTotal * 100));
+    expect(wrapped.giftWrap).toBe(false);
+    expect(wrapped.giftWrapFee).toBe(0);
+    expect(wrapped.grandTotal).toBeCloseTo(plain.grandTotal);
   });
 });
 

@@ -157,6 +157,62 @@ export async function sendAdminAlert(summary: string, kind: string): Promise<Wha
   return result.sent ? result : sendWhatsAppText(config.rateAlertRecipient, `KV Silver Zone admin alert: ${text}`, kind);
 }
 
+/** Uploads a file to Meta's media store; returns the media id, or why it couldn't. */
+async function uploadMedia(file: Buffer, filename: string, mimeType: string): Promise<{ id?: string; error?: string }> {
+  if (config.whatsappProvider !== 'meta' || !config.whatsappToken || !config.whatsappPhoneId) {
+    return { error: 'WhatsApp is not configured' };
+  }
+  try {
+    const form = new FormData();
+    form.append('messaging_product', 'whatsapp');
+    form.append('type', mimeType);
+    form.append('file', new Blob([new Uint8Array(file)], { type: mimeType }), filename);
+    const res = await fetch(
+      `https://graph.facebook.com/${config.whatsappApiVersion}/${config.whatsappPhoneId}/media`,
+      { method: 'POST', headers: { Authorization: `Bearer ${config.whatsappToken}` }, body: form },
+    );
+    const body = (await res.json().catch(() => ({}))) as { id?: string };
+    return res.ok && body.id ? { id: body.id } : { error: `media upload responded ${res.status}: ${JSON.stringify(body)}` };
+  } catch (error) {
+    return { error: String(error) };
+  }
+}
+
+const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+
+/**
+ * Sends a file (the daily activity workbook) to the admin number: the approved template
+ * `config.whatsappReportTemplate` (document header) so it delivers any time, falling back to a
+ * plain document message, which Meta only delivers inside the 24h customer-service window.
+ */
+export async function sendAdminDocument(file: Buffer, filename: string, caption: string, kind: string): Promise<WhatsAppSendResult> {
+  const media = await uploadMedia(file, filename, XLSX_MIME);
+  if (!media.id) {
+    Logger.warn(`[whatsapp] ${kind}: ${media.error}`);
+    return { sent: false, skippedReason: media.error };
+  }
+  const text = caption.replace(/\s+/g, ' ').trim().slice(0, 900);
+  const template = {
+    type: 'template',
+    template: {
+      name: config.whatsappReportTemplate,
+      language: { code: config.whatsappAdminTemplateLanguage },
+      components: [
+        { type: 'header', parameters: [{ type: 'document', document: { id: media.id, filename } }] },
+        { type: 'body', parameters: [{ type: 'text', text }] },
+      ],
+    },
+  };
+  const result = await sendWhatsAppMessage(config.rateAlertRecipient, template, kind, `${filename}: ${text}`);
+  if (result.sent) return result;
+  return sendWhatsAppMessage(
+    config.rateAlertRecipient,
+    { type: 'document', document: { id: media.id, filename, caption: text } },
+    kind,
+    `${filename}: ${text}`,
+  );
+}
+
 /** Fire-and-forget `sendAdminAlert` for request handlers: the customer never waits on it. */
 export function notifyAdmin(summary: string, kind: string): void {
   void sendAdminAlert(summary, kind).catch((error) => Logger.error(`[whatsapp] admin alert failed: ${String(error)}`));

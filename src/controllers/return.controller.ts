@@ -1,3 +1,4 @@
+import { AppError } from '../utils/appError';
 import { Request, Response, NextFunction } from 'express';
 import { ReturnService } from '../services/return.service';
 import { AuthRequest } from '../middlewares/auth.middleware';
@@ -9,13 +10,9 @@ export class ReturnController {
     this.returnService = new ReturnService();
   }
 
-  public createReturn = async (req: AuthRequest, res: Response, next: NextFunction): Promise<void> => {
-    try {
-      const returnRequest = await this.returnService.createReturn(req.user!._id.toString(), req.body);
-      res.status(201).json(returnRequest);
-    } catch (error) {
-      next(error);
-    }
+  public createReturn = async (_req: AuthRequest, _res: Response, next: NextFunction): Promise<void> => {
+    // 2026-12-07: the shop no longer accepts returns; old app builds still show the button.
+    next(new AppError('Returns are not accepted. Please contact the store for help with your order.', 410));
   };
 
   public getReturnPolicy = (_req: Request, res: Response): void => {

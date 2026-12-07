@@ -106,6 +106,7 @@ const CANCELLATION_JSON = `
 const MATURITY_JSON = `
   (
     SELECT json_build_object(
+      'fixedGoldValue', mb.fixed_gold_value::float8,
       'goldCoinValue', mb.gold_coin_value::float8,
       'goldGrams', mb.gold_grams::float8,
       'goldRatePerGram', mb.gold_rate_per_gram::float8,
@@ -175,6 +176,7 @@ const mapMaturity = (raw: unknown): IMaturityBenefits | null => {
   if (!raw || typeof raw !== 'object') return null;
   const m = raw as Record<string, any>;
   return {
+    fixedGoldValue: toNumOrNull(m.fixedGoldValue),
     goldCoinValue: toNumOrNull(m.goldCoinValue),
     goldGrams: toNumOrNull(m.goldGrams),
     goldRatePerGram: toNumOrNull(m.goldRatePerGram),
@@ -746,9 +748,10 @@ export class SavingsRepository {
     await client.query(
       `INSERT INTO savings_maturity_benefits
          (savings_account_id, gold_coin_value, gold_grams, gold_rate_per_gram,
-          silver_grams, silver_value, silver_rate_per_gram, gifts_value, gifts, computed_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+          silver_grams, silver_value, silver_rate_per_gram, gifts_value, gifts, computed_at, fixed_gold_value)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
        ON CONFLICT (savings_account_id) DO UPDATE SET
+         fixed_gold_value = COALESCE(EXCLUDED.fixed_gold_value, savings_maturity_benefits.fixed_gold_value),
          gold_coin_value = EXCLUDED.gold_coin_value,
          gold_grams = EXCLUDED.gold_grams,
          gold_rate_per_gram = EXCLUDED.gold_rate_per_gram,
@@ -770,6 +773,7 @@ export class SavingsRepository {
         benefits.giftsValue ?? null,
         benefits.gifts ?? [],
         benefits.computedAt ?? null,
+        benefits.fixedGoldValue ?? null,
       ],
     );
   }

@@ -8,7 +8,7 @@
  * so none of the scheme rules had to be touched.
  */
 
-export type SchemeType = 'GOLD_11_1' | 'SILVER_11_1' | 'DIWALI' | 'GOLD_INCOME' | 'SILVER_DEPOSIT' | 'SILVER_SMART';
+export type SchemeType = 'GOLD_11_1' | 'SILVER_11_1' | 'DIWALI' | 'GOLD_INCOME' | 'SILVER_DEPOSIT' | 'SILVER_SMART' | 'GOLD_SMART';
 /**
  * FIXED = pick one of `monthlyAmounts` at enrollment, pay exactly that once per calendar month
  * (the original 3 self-service schemes). FLEXIBLE = "KV Smart Purchase Plan" (item 4, 2026-08-30
@@ -49,6 +49,9 @@ export interface ISavingsPayment {
 }
 
 export interface IMaturityBenefits {
+  /** Deepavali tiers (2026-12): the gold ₹ value promised at enrolment. Unset on older schemes,
+   * whose gold is the remainder after silver and gifts. */
+  fixedGoldValue?: number | null;
   goldCoinValue?: number | null;
   goldGrams?: number | null;
   goldRatePerGram?: number | null;
@@ -114,6 +117,14 @@ export interface ISchemeHamper {
   gifts?: string[];
 }
 
+/** One selectable denomination. Deepavali tiers also carry their fixed payout and poster. */
+export interface ISchemeTier {
+  amount: number;
+  goldValue?: number | null;
+  silverGrams?: number | null;
+  imageUrl?: string | null;
+}
+
 export interface ISchemePlan {
   _id: string;
   type: SchemeType;
@@ -126,8 +137,12 @@ export interface ISchemePlan {
   paymentMode: SchemePaymentMode;
   /** FIXED plans only — selectable fixed monthly amounts, stored in `scheme_plan_monthly_amounts`. */
   monthlyAmounts: number[];
-  /** FLEXIBLE plans only — the admin-configurable floor a customer's self-chosen payment must
-   * meet (item 4: "starts from ₹100, admin configurable"). */
+  /** The same denominations with their tier details (Deepavali). */
+  tiers: ISchemeTier[];
+  /** FLEXIBLE plans: bonus % of each payment's amount by scheme month (null = default table). */
+  monthlyInterestPercents?: number[] | null;
+  /** FLEXIBLE plans: the floor for each self-chosen payment (item 4). FIXED plans with no
+   * `monthlyAmounts`: the floor for the customer's own whole-rupee monthly amount (2026-12). */
   minPaymentAmount?: number | null;
   passbookPrefix: string;
   paymentDueDayOfMonth: number;

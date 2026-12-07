@@ -222,10 +222,10 @@ export class OrderRepository {
            grand_total, total_amount, tax,
            shipping_name, shipping_phone, shipping_line1, shipping_line2,
            shipping_city, shipping_state, shipping_pincode, shipping_country,
-           channel, sold_by, sale_location, delivered_at
+           channel, sold_by, sale_location, source, delivered_at
          )
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,
-                 $19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,
+                 $19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,
                  CASE WHEN $3 = 'Delivered' THEN NOW() END)
          RETURNING id`,
         [
@@ -261,6 +261,8 @@ export class OrderRepository {
           channel,
           toBigIntParam(data.soldBy),
           data.saleLocation ? String(data.saleLocation).trim().slice(0, 200) : null,
+          // Where an online order was placed (WEB/APP), for the admin activity report.
+          channel === 'OFFLINE' ? 'STORE' : data.source === 'APP' ? 'APP' : 'WEB',
         ],
       );
 

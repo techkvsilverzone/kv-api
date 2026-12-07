@@ -680,7 +680,7 @@ describe('SavingsService — FLEXIBLE payment mode (item 4, KV Smart Purchase Pl
     );
   });
 
-  it("credits the scheme month's interest % as extra grams (month 1 = 7%)", async () => {
+  it("credits the scheme month's % of the amount paid as a rupee bonus, not grams (month 1 = 7%)", async () => {
     jest.spyOn(SavingsRepository.prototype, 'findById').mockResolvedValue(
       baseScheme({ schemeType: 'SILVER_SMART', metal: 'SILVER', monthlyAmount: 100, planId: 'planF', startDate: new Date(), payments: [] }) as never,
     );
@@ -692,10 +692,10 @@ describe('SavingsService — FLEXIBLE payment mode (item 4, KV Smart Purchase Pl
 
     await new SavingsService().recordPaymentAsAdmin('s1', 1000, undefined, 'admin1');
 
-    // ₹1,000 at ₹200/g = 5 g; 7% interest = ₹70 = 0.35 g extra.
+    // ₹1,000 at ₹200/g = 5 g; 7% of ₹1,000 = ₹70 bonus kept in rupees.
     expect(recordSpy).toHaveBeenCalledWith(
       's1',
-      expect.objectContaining({ amount: 1000, materialWeight: 5, devidentAmount: 70, devidentMaterialRate: 200, devidentMaterialWeight: 0.35 }),
+      expect.objectContaining({ amount: 1000, materialWeight: 5, devidentAmount: 70, devidentMaterialRate: 0, devidentMaterialWeight: 0 }),
       true,
       'SMT',
     );
