@@ -469,6 +469,8 @@ const options: swaggerJsdoc.Options = {
             karat: { type: 'integer', nullable: true },
             ratePerGram: { type: 'number' },
             ratePerKg: { type: 'number' },
+            createdAt: { type: 'string', format: 'date-time' },
+            updatedAt: { type: 'string', format: 'date-time', nullable: true, description: 'When this rate was last saved' },
             updatedBy: { type: 'string' },
           },
         },

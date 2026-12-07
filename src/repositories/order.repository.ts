@@ -329,29 +329,34 @@ export class OrderRepository {
     return row ? mapOrder(row) : null;
   }
 
-  public async updateStatus(id: string, status: string): Promise<IOrder | null> {
+  /**
+   * Returns the updated order and the status it replaced, or null when the order doesn't exist
+   * or is Cancelled and `status` isn't (a cancelled order is never reopened). The old status is
+   * read under FOR UPDATE, so two concurrent cancels see 'Pending' once and 'Cancelled' once.
+   */
+  public async updateStatus(id: string, status: string): Promise<{ order: IOrder; previousStatus: string } | null> {
     const orderId = toBigIntParam(id);
     if (!orderId) return null;
 
     // Stamp deliveredAt the FIRST time an order reaches 'Delivered' — this anchors
     // the return claim window, so it must never be overwritten by a later re-save.
-    // COALESCE does that in a single statement, closing the read-then-write race
-    // the previous two-step version had.
-    const result = await queryOne<{ id: string }>(
-      `UPDATE orders
+    const result = await queryOne<{ previous_status: string }>(
+      `UPDATE orders o
        SET status = $2,
            delivered_at = CASE
-             WHEN $2 = 'Delivered' THEN COALESCE(delivered_at, NOW())
-             ELSE delivered_at
+             WHEN $2 = 'Delivered' THEN COALESCE(o.delivered_at, NOW())
+             ELSE o.delivered_at
            END,
            updated_at = NOW()
-       WHERE id = $1
-       RETURNING id`,
+       FROM (SELECT id, status FROM orders WHERE id = $1 FOR UPDATE) old
+       WHERE o.id = old.id AND (old.status <> 'Cancelled' OR $2 = 'Cancelled')
+       RETURNING old.status AS previous_status`,
       [orderId, status],
     );
 
     if (!result) return null;
-    return this.findById(id);
+    const order = await this.findById(id);
+    return order ? { order, previousStatus: result.previous_status } : null;
   }
 
   public async getStats(): Promise<{ totalRevenue: number; totalOrders: number }> {

@@ -3,7 +3,7 @@ import {
   IInventoryTransaction,
   TransactionType,
 } from '../domain/inventory';
-import { query, queryOne, queryRows } from '../infrastructure/postgres/pool';
+import { query, queryOne, queryRows, withTransaction } from '../infrastructure/postgres/pool';
 import { toBigIntParam, toBool, toDate, toNum } from '../infrastructure/postgres/mapping';
 
 export { TransactionType };
@@ -31,6 +31,37 @@ interface InventoryRow {
   updated_at: Date | null;
   product_name?: string | null;
   product_is_active?: boolean | null;
+}
+
+const INVENTORY_COLUMNS = 'id, product_id, current_stock, stock_threshold, created_at, updated_at';
+
+/**
+ * Wraps an inventory write (which must `RETURNING ${INVENTORY_COLUMNS}`) so the same statement
+ * copies the new stock onto products.quantity: one statement, so the two can never drift.
+ */
+const withProductMirror = (inventoryWrite: string): string => `
+  WITH inv AS (${inventoryWrite}),
+       mirror AS (UPDATE products p SET quantity = inv.current_stock FROM inv WHERE p.id = inv.product_id)
+  SELECT ${INVENTORY_COLUMNS} FROM inv`;
+
+/** One row of GET /admin/inventory/stock. */
+export interface StockListRow {
+  productId: string;
+  name: string;
+  code: string;
+  category: string;
+  weight: number;
+  isActive: boolean;
+  currentStock: number;
+  threshold: number;
+  status: 'IN_STOCK' | 'LOW' | 'OUT';
+  lastMovementAt: string | null;
+}
+
+/** A ledger line written together with a stock change. */
+export interface StockMovement {
+  productId: string;
+  quantity: number;
 }
 
 const mapInventory = (row: InventoryRow, withProduct = false): IInventory => ({
@@ -74,13 +105,13 @@ export class InventoryRepository {
     // A null $3 means "threshold not specified": it falls back to the column
     // default on insert and leaves the stored value untouched on update.
     const row = await queryOne<InventoryRow>(
-      `INSERT INTO inventory (product_id, current_stock, stock_threshold)
-       VALUES ($1, $2, COALESCE($3, 5))
+      withProductMirror(`INSERT INTO inventory (product_id, current_stock, stock_threshold)
+       VALUES ($1, $2, COALESCE($3::int, 5))
        ON CONFLICT (product_id) DO UPDATE SET
          current_stock   = EXCLUDED.current_stock,
-         stock_threshold = COALESCE($3, inventory.stock_threshold),
+         stock_threshold = COALESCE($3::int, inventory.stock_threshold),
          updated_at      = NOW()
-       RETURNING id, product_id, current_stock, stock_threshold, created_at, updated_at`,
+       RETURNING ${INVENTORY_COLUMNS}`),
       [id, currentStock, stockThreshold ?? null],
     );
 
@@ -102,10 +133,10 @@ export class InventoryRepository {
     // DO NOTHING would not return the existing row, so the conflict path is a
     // no-op UPDATE purely to make RETURNING fire either way.
     const row = await queryOne<InventoryRow>(
-      `INSERT INTO inventory (product_id, current_stock, stock_threshold)
-       VALUES ($1, $2, COALESCE($3, 5))
+      withProductMirror(`INSERT INTO inventory (product_id, current_stock, stock_threshold)
+       VALUES ($1, $2, COALESCE($3::int, 5))
        ON CONFLICT (product_id) DO UPDATE SET product_id = inventory.product_id
-       RETURNING id, product_id, current_stock, stock_threshold, created_at, updated_at`,
+       RETURNING ${INVENTORY_COLUMNS}`),
       [id, Math.max(0, Math.floor(initialStock) || 0), stockThreshold ?? null],
     );
 
@@ -137,9 +168,10 @@ export class InventoryRepository {
     if (!id) return false;
 
     const result = await query(
-      `UPDATE inventory
+      withProductMirror(`UPDATE inventory
        SET current_stock = current_stock - $2, updated_at = NOW()
-       WHERE product_id = $1 AND current_stock >= $2`,
+       WHERE product_id = $1 AND current_stock >= $2
+       RETURNING ${INVENTORY_COLUMNS}`),
       [id, qty],
     );
 
@@ -152,11 +184,122 @@ export class InventoryRepository {
     if (!id) return;
 
     await query(
-      `UPDATE inventory
+      withProductMirror(`UPDATE inventory
        SET current_stock = current_stock + $2, updated_at = NOW()
-       WHERE product_id = $1`,
+       WHERE product_id = $1
+       RETURNING ${INVENTORY_COLUMNS}`),
       [id, qty],
     );
+  }
+
+  /**
+   * Set a product's stock to `newStock` and, in the same transaction, mirror it to
+   * products.quantity and write one IN/OUT ledger row for the difference (none when unchanged).
+   * Creates the inventory row when missing (previous stock counts as 0).
+   */
+  public async setStock(
+    productId: string,
+    newStock: number,
+    reason: string,
+    performedBy: string,
+  ): Promise<{ previous: number; current: number }> {
+    const id = toBigIntParam(productId);
+    const by = toBigIntParam(performedBy);
+    if (!id) throw new Error(`Invalid product id: ${productId}`);
+    if (!by) throw new Error(`Invalid user id: ${performedBy}`);
+
+    return withTransaction(async (client) => {
+      const prev = await client.query<{ current_stock: number }>(
+        'SELECT current_stock FROM inventory WHERE product_id = $1 FOR UPDATE',
+        [id],
+      );
+      const previous = prev.rows[0] ? toNum(prev.rows[0].current_stock) : 0;
+      await client.query(
+        withProductMirror(`INSERT INTO inventory (product_id, current_stock) VALUES ($1, $2)
+         ON CONFLICT (product_id) DO UPDATE SET current_stock = EXCLUDED.current_stock, updated_at = NOW()
+         RETURNING ${INVENTORY_COLUMNS}`),
+        [id, newStock],
+      );
+      const delta = newStock - previous;
+      if (delta !== 0) {
+        await client.query(
+          `INSERT INTO inventory_transactions (type, product_id, quantity, reason, performed_by)
+           VALUES ($1, $2, $3, $4, $5)`,
+          [delta > 0 ? 'IN' : 'OUT', id, Math.abs(delta), reason, by],
+        );
+      }
+      return { previous, current: newStock };
+    });
+  }
+
+  /**
+   * Put items back on the shelf (order cancelled): add each quantity to stock, mirror it to
+   * products.quantity and write an IN ledger row, all in one transaction.
+   */
+  public async restock(items: StockMovement[], reason: string, performedBy: string): Promise<void> {
+    const by = toBigIntParam(performedBy);
+    if (!by) throw new Error(`Invalid user id: ${performedBy}`);
+    const lines = items
+      .map((i) => ({ id: toBigIntParam(i.productId), qty: Math.floor(Number(i.quantity)) }))
+      .filter((i): i is { id: string; qty: number } => !!i.id && i.qty > 0);
+    if (lines.length === 0) return;
+
+    await withTransaction(async (client) => {
+      for (const line of lines) {
+        // eslint-disable-next-line no-await-in-loop
+        await client.query(
+          withProductMirror(`INSERT INTO inventory (product_id, current_stock) VALUES ($1, $2)
+           ON CONFLICT (product_id) DO UPDATE SET current_stock = inventory.current_stock + EXCLUDED.current_stock, updated_at = NOW()
+           RETURNING ${INVENTORY_COLUMNS}`),
+          [line.id, line.qty],
+        );
+        // eslint-disable-next-line no-await-in-loop
+        await client.query(
+          `INSERT INTO inventory_transactions (type, product_id, quantity, reason, performed_by)
+           VALUES ('IN', $1, $2, $3, $4)`,
+          [line.id, line.qty, reason, by],
+        );
+      }
+    });
+  }
+
+  /** Every product (active and inactive) with its live stock, for the admin stock screen. */
+  public async findStockList(): Promise<StockListRow[]> {
+    const rows = await queryRows<{
+      id: string;
+      name: string;
+      product_group_code: string;
+      category: string;
+      weight: number;
+      is_active: boolean;
+      current_stock: number;
+      threshold: number;
+      last_movement_at: Date | null;
+    }>(
+      `SELECT p.id, p.name, p.product_group_code, p.category, p.weight, p.is_active,
+              COALESCE(i.current_stock, p.quantity) AS current_stock,
+              COALESCE(i.stock_threshold, 5) AS threshold,
+              (SELECT max(t.date) FROM inventory_transactions t WHERE t.product_id = p.id) AS last_movement_at
+       FROM products p
+       LEFT JOIN inventory i ON i.product_id = p.id
+       ORDER BY p.name, p.id`,
+    );
+    return rows.map((row) => {
+      const currentStock = toNum(row.current_stock);
+      const threshold = toNum(row.threshold, 5);
+      return {
+        productId: String(row.id),
+        name: row.name,
+        code: row.product_group_code,
+        category: row.category,
+        weight: toNum(row.weight),
+        isActive: toBool(row.is_active),
+        currentStock,
+        threshold,
+        status: currentStock <= 0 ? 'OUT' : currentStock <= threshold ? 'LOW' : 'IN_STOCK',
+        lastMovementAt: toDate(row.last_movement_at)?.toISOString() ?? null,
+      };
+    });
   }
 
   /** Map of productId -> currentStock for a set of products (for read enrichment). */
@@ -236,12 +379,14 @@ export class InventoryRepository {
       reason: string;
       date: Date | null;
       performed_by: string;
+      performed_by_name: string | null;
     }>(
       `SELECT
          t.id, t.type, t.product_id, p.name AS product_name,
-         t.quantity, t.reason, t.date, t.performed_by
+         t.quantity, t.reason, t.date, t.performed_by, u.name AS performed_by_name
        FROM inventory_transactions t
        LEFT JOIN products p ON p.id = t.product_id
+       LEFT JOIN users u ON u.id = t.performed_by
        ${conditions.length ? `WHERE ${conditions.join(' AND ')}` : ''}
        ORDER BY t.date DESC, t.id DESC
        LIMIT ${bind(limit)}`,
@@ -258,6 +403,7 @@ export class InventoryRepository {
       reason: row.reason,
       date: toDate(row.date),
       performedBy: String(row.performed_by),
+      performedByName: row.performed_by_name ?? '',
     }));
   }
 

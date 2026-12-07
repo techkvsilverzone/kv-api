@@ -24,7 +24,8 @@ jest.mock('../config', () => {
   return { config: { ...actual.config, whatsappProvider: 'meta', whatsappToken: 't', whatsappPhoneId: 'p', rateAlertRecipient: '+918825649680' } };
 });
 
-import { sendAdminAlert } from '../utils/whatsapp';
+import { sendAdminAlert, sendSavingsPaymentSuccess } from '../utils/whatsapp';
+import { WHATSAPP_TEMPLATES, WhatsAppTemplate, paramCount, toMetaTemplate } from '../utils/whatsappTemplates';
 
 describe('admin WhatsApp alerts', () => {
   beforeEach(() => { sent.length = 0; });
@@ -46,6 +47,50 @@ describe('admin WhatsApp alerts', () => {
     const r = await sendAdminAlert('Silver rate set to ₹190/g', 'admin_rate_updated');
     expect(r.sent).toBe(true);
     expect(sent.map((m) => m.type)).toEqual(['template', 'text']);
-    expect(sent[1].text.body).toBe('KV Silver Zone admin alert: Silver rate set to ₹190/g');
+    expect(sent[1].text.body).toBe('KV Silver Zone admin alert: Silver rate set to ₹190/g. Please check the admin panel for details.\n\nKV Silver Zone');
+  });
+
+  it('customer messages use their template (with the passbook button) and fall back to the same copy', async () => {
+    refuseTemplate = true;
+    const r = await sendSavingsPaymentSuccess('9876543210', { passbookNumber: 'KVG-0042', amount: 5000, totalPaid: 25000 });
+    expect(r.sent).toBe(true);
+    expect(sent[0]).toMatchObject({
+      to: '919876543210',
+      template: {
+        name: 'kv_savings_payment',
+        components: [
+          { type: 'body', parameters: [{ text: '5,000' }, { text: 'KVG-0042' }, { text: '25,000' }] },
+          { type: 'button', sub_type: 'url', index: '0', parameters: [{ text: 'KVG-0042' }] },
+        ],
+      },
+    });
+    expect(sent[1].text.body).toBe(
+      'We have received ₹5,000 for your savings passbook KVG-0042. Your total savings so far are ₹25,000. Thank you for saving with KV Silver Zone.\n\nKV Silver Zone',
+    );
+  });
+});
+
+describe('WhatsApp template registry', () => {
+  const templates = Object.values(WHATSAPP_TEMPLATES);
+
+  it('has unique names in Meta format', () => {
+    const names = templates.map((t) => t.name);
+    expect(new Set(names).size).toBe(names.length);
+    names.forEach((n) => expect(n).toMatch(/^kv_[a-z0-9_]+$/));
+  });
+
+  it.each(templates.map((t) => [t.name, t] as const))('%s follows Meta body rules', (_name, t) => {
+    const numbers = Array.from(t.body.matchAll(/\{\{(\d+)\}\}/g), (m) => Number(m[1]));
+    expect(numbers).toEqual(numbers.map((_n, i) => i + 1)); // {{1}}..{{n}} in order, each once
+    expect(paramCount(t.body)).toBe(t.examples.length);
+    expect(t.body.length).toBeLessThanOrEqual(1024);
+    if (t.category !== 'AUTHENTICATION') {
+      expect(t.body.trim()).not.toMatch(/^\{\{/);
+      expect(t.body.trim()).not.toMatch(/\}\}$/);
+      expect(t.body).not.toMatch(/\}\}\s*\{\{/);
+    }
+    const button = ('button' in t ? t.button : undefined) as WhatsAppTemplate['button'];
+    if (button?.url.includes('{{1}}')) expect(button.example).toMatch(/^https:\/\/kvsilverzone\.com\//);
+    expect(toMetaTemplate(t)).toMatchObject({ name: t.name, category: t.category });
   });
 });

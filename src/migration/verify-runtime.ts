@@ -91,6 +91,7 @@ async function main(): Promise<void> {
     { name: 'Inventory.findAllStock', run: () => new InventoryRepository().findAllStock() },
     { name: 'Inventory.getStockMap', run: () => new InventoryRepository().getStockMap([productId]) },
     { name: 'Inventory.findTransactions', run: () => new InventoryRepository().findTransactions({}) },
+    { name: 'Inventory.findStockList', run: () => new InventoryRepository().findStockList() },
     { name: 'Inventory.countTransactionsSince', run: () => new InventoryRepository().countTransactionsSince(new Date(0)) },
 
     { name: 'Review.findByProductId', run: () => new ReviewRepository().findByProductId(productId) },

@@ -29,13 +29,15 @@ describe('OfflineSaleService', () => {
   let computeCheckout: jest.SpyInstance;
   let reserve: jest.SpyInstance;
   let release: jest.SpyInstance;
+  let recordSale: jest.SpyInstance;
   let create: jest.SpyInstance;
 
   beforeEach(() => {
     computeCheckout = jest.spyOn(PricingService.prototype, 'computeCheckout').mockResolvedValue(breakdown as never);
     reserve = jest.spyOn(StockService.prototype, 'reserveForOrder').mockResolvedValue(undefined);
     release = jest.spyOn(StockService.prototype, 'releaseForOrder').mockResolvedValue(undefined);
-    create = jest.spyOn(OrderRepository.prototype, 'create').mockResolvedValue({ _id: '77' } as never);
+    recordSale = jest.spyOn(StockService.prototype, 'recordSale').mockResolvedValue(undefined);
+    create = jest.spyOn(OrderRepository.prototype, 'create').mockResolvedValue({ _id: '77', invoiceNumber: 'INV-2026-000042' } as never);
     jest.spyOn(OrderRepository.prototype, 'findById').mockResolvedValue({ _id: '77', invoiceNumber: 'INV-2026-000042' } as never);
     jest.spyOn(UserRepository.prototype, 'findByPhone').mockResolvedValue(null);
   });
@@ -45,7 +47,8 @@ describe('OfflineSaleService', () => {
     const order = await new OfflineSaleService().create('9', sale);
 
     expect(computeCheckout).toHaveBeenCalledWith({ items: sale.items, couponCode: null, address: null });
-    expect(reserve).toHaveBeenCalledWith(breakdown.items, '9', 'Offline sale — Anna Nagar stall');
+    expect(reserve).toHaveBeenCalledWith(breakdown.items);
+    expect(recordSale).toHaveBeenCalledWith(breakdown.items, '9', 'In-store sale INV-2026-000042 — Anna Nagar stall');
     expect(create).toHaveBeenCalledWith(
       expect.objectContaining({
         channel: 'OFFLINE',

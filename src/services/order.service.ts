@@ -43,7 +43,7 @@ export class OrderService {
     });
 
     // I9: reserve stock atomically before persisting.
-    await this.stockService.reserveForOrder(breakdown.items, userId, 'Customer order');
+    await this.stockService.reserveForOrder(breakdown.items);
 
     let order;
     try {
@@ -70,6 +70,7 @@ export class OrderService {
       await this.stockService.releaseForOrder(breakdown.items, userId);
       throw error;
     }
+    await this.stockService.recordSale(breakdown.items, userId, `Online order ${order.invoiceNumber}`);
 
     await notifyOrderPlaced({ ...order, userId: order.userId ?? userId });
 
@@ -134,9 +135,26 @@ export class OrderService {
     return await this.orderRepository.findAll();
   }
 
-  public async updateOrderStatus(orderId: string, status: string) {
-    const order = await this.orderRepository.updateStatus(orderId, status);
-    if (!order) throw new AppError('Order not found', 404);
+  /**
+   * A move to 'Cancelled' puts the order's items back into stock exactly once: the repository
+   * returns the status it replaced under a row lock, so cancelling twice restocks once. A
+   * cancelled order cannot be reopened (its stock is already back on the shelf); place a new one.
+   */
+  public async updateOrderStatus(orderId: string, status: string, performedBy: string) {
+    const result = await this.orderRepository.updateStatus(orderId, status);
+    if (!result) {
+      const existing = await this.orderRepository.findById(orderId);
+      if (!existing) throw new AppError('Order not found', 404);
+      throw new AppError('This order is cancelled and its items are back in stock. Place a new order instead of reopening it.', 400);
+    }
+    const { order, previousStatus } = result;
+    if (status === 'Cancelled' && previousStatus !== 'Cancelled') {
+      try {
+        await this.stockService.restockCancelledOrder(order, performedBy);
+      } catch (error) {
+        Logger.error(`Restock of cancelled order ${order.invoiceNumber} failed: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
     await notifyOrderStatus(order);
     return order;
   }

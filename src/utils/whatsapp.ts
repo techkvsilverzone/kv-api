@@ -3,6 +3,7 @@ import { config } from '../config';
 import Logger from './logger';
 import { toIndianMobile } from './phone';
 import { recordMessage } from './messageLog';
+import { WHATSAPP_TEMPLATES, TemplateKey, renderBody } from './whatsappTemplates';
 
 export interface WhatsAppSendResult {
   sent: boolean;
@@ -137,24 +138,45 @@ async function postToMeta(recipient: string, message: Record<string, unknown>): 
   }
 }
 
+/** Template params may not contain newlines, tabs or runs of 4+ spaces, nor be empty. */
+const param = (value: unknown, max = 900): string => String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, max) || '-';
+
+const inr = (n: number): string => Number(n || 0).toLocaleString('en-IN');
+
+/**
+ * Sends a registry template (utils/whatsappTemplates.ts) so it delivers outside the 24h window.
+ * If Meta refuses it (e.g. not approved yet), falls back to the same copy as free text, or to
+ * `fallback` (a document message) when given. Never throws; every attempt lands in message_log.
+ */
+async function sendTemplate(
+  to: string,
+  key: TemplateKey,
+  kind: string,
+  opts: { params?: unknown[]; buttonParam?: string; document?: { id: string; filename: string }; fallback?: Record<string, unknown> } = {},
+): Promise<WhatsAppSendResult> {
+  const t = WHATSAPP_TEMPLATES[key];
+  const params = (opts.params ?? []).map((p) => param(p));
+  const components: Record<string, unknown>[] = [];
+  if (opts.document) components.push({ type: 'header', parameters: [{ type: 'document', document: opts.document }] });
+  if (params.length) components.push({ type: 'body', parameters: params.map((text) => ({ type: 'text', text })) });
+  if ('button' in t && t.button.url.includes('{{1}}')) {
+    components.push({ type: 'button', sub_type: 'url', index: '0', parameters: [{ type: 'text', text: param(opts.buttonParam, 200) }] });
+  }
+  const text = renderBody(t, params);
+  const logBody = opts.document ? `${opts.document.filename}: ${text}` : text;
+  const message = { type: 'template', template: { name: t.name, language: { code: t.language }, components } };
+  const result = await sendWhatsAppMessage(to, message, kind, logBody);
+  if (result.sent) return result;
+  return sendWhatsAppMessage(to, opts.fallback ?? { type: 'text', text: { preview_url: false, body: text } }, kind, logBody);
+}
+
 /**
  * Ops alert to the admin number (`config.rateAlertRecipient`) through the approved UTILITY
  * template `config.whatsappAdminTemplate`, so it delivers outside the 24h window. Falls back to
  * free text if the template send is refused (e.g. not approved yet). Never throws.
  */
 export async function sendAdminAlert(summary: string, kind: string): Promise<WhatsAppSendResult> {
-  // Template parameters may not contain newlines, tabs or runs of 4+ spaces.
-  const text = summary.replace(/\s+/g, ' ').trim().slice(0, 900);
-  const template = {
-    type: 'template',
-    template: {
-      name: config.whatsappAdminTemplate,
-      language: { code: config.whatsappAdminTemplateLanguage },
-      components: [{ type: 'body', parameters: [{ type: 'text', text }] }],
-    },
-  };
-  const result = await sendWhatsAppMessage(config.rateAlertRecipient, template, kind, text);
-  return result.sent ? result : sendWhatsAppText(config.rateAlertRecipient, `KV Silver Zone admin alert: ${text}`, kind);
+  return sendTemplate(config.rateAlertRecipient, 'adminAlert', kind, { params: [summary] });
 }
 
 /** Uploads a file to Meta's media store; returns the media id, or why it couldn't. */
@@ -181,36 +203,31 @@ async function uploadMedia(file: Buffer, filename: string, mimeType: string): Pr
 const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
 /**
- * Sends a file (the daily activity workbook) to the admin number: the approved template
- * `config.whatsappReportTemplate` (document header) so it delivers any time, falling back to a
- * plain document message, which Meta only delivers inside the 24h customer-service window.
+ * Sends an Excel file through a DOCUMENT-header template (`activityReport` or `reportDocument`)
+ * so it delivers any time, falling back to a plain document message, which Meta only delivers
+ * inside the 24h customer-service window. `to` defaults to the admin number.
  */
-export async function sendAdminDocument(file: Buffer, filename: string, caption: string, kind: string): Promise<WhatsAppSendResult> {
+export async function sendDocument(
+  file: Buffer,
+  filename: string,
+  opts: { to?: string; template: 'activityReport' | 'reportDocument'; params: unknown[]; caption: string; kind: string },
+): Promise<WhatsAppSendResult> {
   const media = await uploadMedia(file, filename, XLSX_MIME);
   if (!media.id) {
-    Logger.warn(`[whatsapp] ${kind}: ${media.error}`);
+    Logger.warn(`[whatsapp] ${opts.kind}: ${media.error}`);
     return { sent: false, skippedReason: media.error };
   }
-  const text = caption.replace(/\s+/g, ' ').trim().slice(0, 900);
-  const template = {
-    type: 'template',
-    template: {
-      name: config.whatsappReportTemplate,
-      language: { code: config.whatsappAdminTemplateLanguage },
-      components: [
-        { type: 'header', parameters: [{ type: 'document', document: { id: media.id, filename } }] },
-        { type: 'body', parameters: [{ type: 'text', text }] },
-      ],
-    },
-  };
-  const result = await sendWhatsAppMessage(config.rateAlertRecipient, template, kind, `${filename}: ${text}`);
-  if (result.sent) return result;
-  return sendWhatsAppMessage(
-    config.rateAlertRecipient,
-    { type: 'document', document: { id: media.id, filename, caption: text } },
-    kind,
-    `${filename}: ${text}`,
-  );
+  const document = { id: media.id, filename };
+  return sendTemplate(opts.to ?? config.rateAlertRecipient, opts.template, opts.kind, {
+    params: opts.params,
+    document,
+    fallback: { type: 'document', document: { ...document, caption: param(opts.caption) } },
+  });
+}
+
+/** The daily activity workbook to the admin number (template `config.whatsappReportTemplate`). */
+export async function sendAdminDocument(file: Buffer, filename: string, caption: string, kind: string): Promise<WhatsAppSendResult> {
+  return sendDocument(file, filename, { template: 'activityReport', params: [caption], caption, kind });
 }
 
 /** Fire-and-forget `sendAdminAlert` for request handlers: the customer never waits on it. */
@@ -246,12 +263,12 @@ export async function sendRateUpdateSuccessNotice(rates: { metal: string; ratePe
 /** Order payment confirmed — sent to the customer's phone from their shipping address. */
 export async function sendPaymentSuccessMessage(
   phone: string,
-  input: { invoiceNumber: string; amount: number; paymentMethod: string },
+  input: { invoiceNumber: string; amount: number; paymentMethod: string; orderId?: string },
 ): Promise<WhatsAppSendResult> {
-  const body =
-    `✅ KV Silver Zone: Payment received for Invoice #${input.invoiceNumber} — ₹${input.amount.toLocaleString('en-IN')} ` +
-    `(${input.paymentMethod.toUpperCase()}). Thank you for shopping with us!`;
-  return sendWhatsAppText(phone, body, 'payment_success');
+  return sendTemplate(phone, 'paymentSuccess', 'payment_success', {
+    params: [inr(input.amount), input.invoiceNumber, input.paymentMethod.toUpperCase()],
+    buttonParam: input.orderId ?? '',
+  });
 }
 
 /** A savings installment was recorded — sent to the customer's phone. */
@@ -259,48 +276,52 @@ export async function sendSavingsPaymentSuccess(
   phone: string,
   input: { passbookNumber: string; amount: number; totalPaid: number },
 ): Promise<WhatsAppSendResult> {
-  const body =
-    `✅ KV Silver Zone: ₹${input.amount.toLocaleString('en-IN')} received for Passbook #${input.passbookNumber}. ` +
-    `Total saved so far: ₹${input.totalPaid.toLocaleString('en-IN')}.`;
-  return sendWhatsAppText(phone, body, 'savings_payment_success');
+  return sendTemplate(phone, 'savingsPayment', 'savings_payment_success', {
+    params: [inr(input.amount), input.passbookNumber, inr(input.totalPaid)],
+    buttonParam: encodeURIComponent(input.passbookNumber),
+  });
 }
 
 export type SavingsReminderKind = 'day1' | 'day5' | 'day10' | 'missed';
 
-const SAVINGS_REMINDER_COPY: Record<SavingsReminderKind, string> = {
-  day1: 'Your savings scheme installment is due. Please pay at your earliest convenience.',
-  day5: 'Reminder: your savings scheme installment is still pending (5 days overdue).',
-  day10: 'Final reminder: your savings scheme installment is 10 days overdue. Please pay to avoid disruption.',
-  missed: 'You have missed this month\'s savings scheme installment. Please contact us or pay online to stay on track.',
+const SAVINGS_REMINDER_TEMPLATE: Record<SavingsReminderKind, TemplateKey> = {
+  day1: 'savingsDue',
+  day5: 'savingsDay5',
+  day10: 'savingsDay10',
+  missed: 'savingsMissed',
 };
 
 /**
  * Installment-due / overdue reminder for a savings scheme. `passbookNumber` is absent for
  * the very first installment (a passbook isn't issued until that payment lands), so the
- * message refers to "your savings enrollment" instead of a passbook number in that case.
+ * message refers to "your savings enrolment" instead of a passbook number in that case.
  */
 export async function sendSavingsReminder(
   phone: string,
   kind: SavingsReminderKind,
   input: { passbookNumber?: string | null; monthlyAmount: number },
 ): Promise<WhatsAppSendResult> {
-  const label = input.passbookNumber ? `Passbook #${input.passbookNumber}` : 'your savings enrollment';
-  const body =
-    `🔔 KV Silver Zone — ${label}: ${SAVINGS_REMINDER_COPY[kind]} ` +
-    `Amount due: ₹${input.monthlyAmount.toLocaleString('en-IN')}.`;
-  return sendWhatsAppText(phone, body, `savings_reminder_${kind}`);
+  const label = input.passbookNumber ? `passbook ${input.passbookNumber}` : 'your savings enrolment';
+  return sendTemplate(phone, SAVINGS_REMINDER_TEMPLATE[kind], `savings_reminder_${kind}`, {
+    params: [inr(input.monthlyAmount), label],
+  });
+}
+
+/** A Deepavali scheme was discontinued after missed payments — sent to the customer. */
+export async function sendDeepavaliSchemeDropped(phone: string, passbookNumber?: string | null): Promise<WhatsAppSendResult> {
+  return sendTemplate(phone, 'deepavaliDropped', 'diwali_scheme_dropped', {
+    params: [passbookNumber ? `passbook ${passbookNumber}` : 'enrolment'],
+  });
 }
 
 /** Birthday wish, sent on the customer's date of birth. */
 export async function sendBirthdayWish(phone: string, name: string): Promise<WhatsAppSendResult> {
-  const body = `🎉 Happy Birthday, ${name}! Wishing you a wonderful year ahead, from all of us at KV Silver Zone.`;
-  return sendWhatsAppText(phone, body, 'birthday_wish');
+  return sendTemplate(phone, 'birthday', 'birthday_wish', { params: [name] });
 }
 
 /** Wedding-anniversary wish, sent on the customer's anniversary date. */
 export async function sendAnniversaryWish(phone: string, name: string): Promise<WhatsAppSendResult> {
-  const body = `💍 Happy Anniversary, ${name}! Wishing you many more years of happiness, from KV Silver Zone.`;
-  return sendWhatsAppText(phone, body, 'anniversary_wish');
+  return sendTemplate(phone, 'anniversary', 'anniversary_wish', { params: [name] });
 }
 
 /** Login, phone-verification and enrollment OTPs. Gated by `config.whatsappOtpEnabled` at the call site. */
@@ -308,39 +329,37 @@ export async function sendOtpWhatsApp(phone: string, code: string, purpose: stri
   return sendOtpTemplate(phone, code, `otp_${purpose}`);
 }
 
-/** A Diwali scheme has collected all its installments and is ready for the redemption payout
+/** A Deepavali scheme has collected all its installments and is ready for the redemption payout
  * to be computed — sent to the ops number, since that's a manual admin action (unlike
  * Gold/Silver 11+1, whose bonus grams are credited automatically with no further step). */
 export async function sendDiwaliSchemeCompleted(
   passbookNumber: string | null | undefined,
   totalPaid: number,
 ): Promise<WhatsAppSendResult> {
-  const body =
-    `🪔 KV Silver Zone: Diwali scheme ${passbookNumber ? `#${passbookNumber}` : '(no passbook yet)'} has collected all ` +
-    `installments — ₹${totalPaid.toLocaleString('en-IN')} total. Compute the redemption payout in the admin panel when ready.`;
-  return sendWhatsAppText(config.rateAlertRecipient, body, 'diwali_scheme_completed');
+  return sendTemplate(config.rateAlertRecipient, 'deepavaliCompleted', 'diwali_scheme_completed', {
+    params: [passbookNumber ? `passbook ${passbookNumber}` : '(no passbook yet)', inr(totalPaid)],
+  });
 }
 
-/** The Diwali redemption payout has been computed — sent to the customer. */
+/** The Deepavali redemption payout has been computed — sent to the customer. */
 export async function sendDiwaliRedemptionReady(
   phone: string,
   input: { passbookNumber: string; goldGrams: number; goldCoinValue: number; silverGrams: number; giftsValue: number },
 ): Promise<WhatsAppSendResult> {
-  const body =
-    `🪔 KV Silver Zone: Your Diwali scheme (Passbook #${input.passbookNumber}) redemption is ready — ` +
-    `${input.goldGrams}g gold (₹${input.goldCoinValue.toLocaleString('en-IN')}), ${input.silverGrams}g silver, and a ` +
-    `₹${input.giftsValue.toLocaleString('en-IN')} gift hamper. Visit the store to collect it.`;
-  return sendWhatsAppText(phone, body, 'diwali_redemption_ready');
+  return sendTemplate(phone, 'deepavaliRedemption', 'diwali_redemption_ready', {
+    params: [input.passbookNumber, input.goldGrams, inr(input.goldCoinValue), input.silverGrams, inr(input.giftsValue)],
+    buttonParam: encodeURIComponent(input.passbookNumber),
+  });
 }
 
-/** Admin-authored festival/promotional broadcast to a list of customer phone numbers. */
+/** Admin-authored festival/promotional broadcast (MARKETING template) to customer phone numbers. */
 export async function sendBroadcast(phones: string[], message: string): Promise<{ to: string; result: WhatsAppSendResult }[]> {
   const results: { to: string; result: WhatsAppSendResult }[] = [];
   for (const phone of phones) {
     // Sequential, not Promise.all — a burst of parallel sends is more likely to
     // hit the WhatsApp Cloud API's per-second rate limit for a broadcast-sized list.
     // eslint-disable-next-line no-await-in-loop
-    const result = await sendWhatsAppText(phone, message, 'broadcast');
+    const result = await sendTemplate(phone, 'broadcast', 'broadcast', { params: [message] });
     results.push({ to: phone, result });
   }
   return results;

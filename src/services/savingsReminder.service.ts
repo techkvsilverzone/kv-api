@@ -1,6 +1,6 @@
 import { SavingsRepository } from '../repositories/savings.repository';
 import { SchemePlanRepository } from '../repositories/schemePlan.repository';
-import { sendSavingsReminder, sendWhatsAppText, SavingsReminderKind } from '../utils/whatsapp';
+import { sendSavingsReminder, sendDeepavaliSchemeDropped, SavingsReminderKind } from '../utils/whatsapp';
 import { addMonths } from '../utils/time';
 import { ISavings } from '../domain/savings';
 import Logger from '../utils/logger';
@@ -113,11 +113,7 @@ export class SavingsReminderService {
       await this.savingsRepository.updateById(scheme._id.toString(), { status: 'Dropped' });
       const user = scheme.userId as unknown as { phone?: string } | null;
       if (user?.phone) {
-        await sendWhatsAppText(
-          user.phone,
-          `Your KV Silver Zone Diwali Scheme${scheme.passbookNumber ? ` (${scheme.passbookNumber})` : ''} has been discontinued due to missed monthly payments. The amount already paid is redeemable as goods in-store — please contact us to arrange this.`,
-          'diwali_scheme_dropped',
-        );
+        await sendDeepavaliSchemeDropped(user.phone, scheme.passbookNumber);
       }
     } catch (error) {
       Logger.error(`[savings-reminder] drop failed for ${scheme.passbookNumber}: ${String(error)}`);

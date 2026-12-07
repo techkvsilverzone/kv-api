@@ -16,6 +16,8 @@ export interface LegacyGoldRateResponse {
   ratePerGram: number;
   ratePerKg: number;
   createdAt: string;
+  /** When the row was last saved (ISO), null if unknown. */
+  updatedAt: string | null;
   updatedBy?: string;
 }
 
@@ -64,6 +66,7 @@ export class GoldRateService {
     ratePerGram: number;
     ratePerKg: number;
     createdAt: string;
+    updatedAt: string | null;
     updatedBy?: string;
   }): LegacyGoldRateResponse {
     return {
@@ -74,6 +77,7 @@ export class GoldRateService {
       ratePerGram: rate.ratePerGram,
       ratePerKg: rate.ratePerKg,
       createdAt: rate.createdAt,
+      updatedAt: rate.updatedAt,
       ...(rate.updatedBy ? { updatedBy: rate.updatedBy } : {}),
     };
   }

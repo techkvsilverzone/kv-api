@@ -36,6 +36,17 @@ export class NotificationRepository {
     return toDomain(row as NotificationRow);
   }
 
+  /** One inbox row for every active customer (not admin/staff), in a single statement. */
+  public async createForAllCustomers(n: { kind: NotificationKind; title: string; body: string; route?: string | null }): Promise<number> {
+    const res = await query(
+      `INSERT INTO notifications (user_id, kind, title, body, route)
+       SELECT u.id, $1, $2, $3, $4 FROM users u
+       WHERE u.is_active AND NOT u.is_admin AND COALESCE(u.role, '') <> 'staff'`,
+      [n.kind, n.title.slice(0, 200), n.body.slice(0, 1000), n.route ?? null],
+    );
+    return res.rowCount ?? 0;
+  }
+
   /** Newest first. */
   public async listForUser(userId: string, limit = 50): Promise<INotification[]> {
     const rows = await queryRows<NotificationRow>(
@@ -88,6 +99,15 @@ export class PushTokenRepository {
   public async removeTokens(tokens: string[]): Promise<void> {
     if (tokens.length === 0) return;
     await query(`DELETE FROM push_tokens WHERE token = ANY($1::text[])`, [tokens]);
+  }
+
+  /** Device tokens of every active customer (not admin/staff). */
+  public async tokensForAllCustomers(): Promise<string[]> {
+    const rows = await queryRows<{ token: string }>(
+      `SELECT t.token FROM push_tokens t JOIN users u ON u.id = t.user_id
+       WHERE u.is_active AND NOT u.is_admin AND COALESCE(u.role, '') <> 'staff'`,
+    );
+    return rows.map((r) => r.token);
   }
 
   public async tokensForUser(userId: string): Promise<string[]> {

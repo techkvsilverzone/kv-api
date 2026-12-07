@@ -1,5 +1,5 @@
 /** What triggered a notification; the client can pick an icon from it. */
-export type NotificationKind = 'order' | 'payment' | 'savings' | 'return' | 'general';
+export type NotificationKind = 'order' | 'payment' | 'savings' | 'return' | 'general' | 'rates_updated';
 
 export interface INotification {
   _id: string;

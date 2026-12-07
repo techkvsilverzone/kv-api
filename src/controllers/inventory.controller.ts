@@ -14,6 +14,15 @@ export class InventoryController {
     this.reconcile = this.reconcile.bind(this);
     this.getLowStock = this.getLowStock.bind(this);
     this.getSummary = this.getSummary.bind(this);
+    this.getStock = this.getStock.bind(this);
+  }
+
+  public async getStock(_req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
+    try {
+      res.status(200).json({ status: 'success', data: await this.inventoryService.getStockList() });
+    } catch (error) {
+      next(error);
+    }
   }
 
   public async inward(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {

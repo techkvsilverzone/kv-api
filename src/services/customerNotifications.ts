@@ -75,3 +75,21 @@ export const notifyReturnStatus = async (ret: { _id: unknown; userId?: UserRef; 
     route: '/profile',
   });
 };
+
+/**
+ * "Today's rates are updated" to every customer. Called on the FIRST save of a metal's rate for
+ * today (corrections later that day are silent), so at most one per metal per IST day.
+ */
+export const notifyRatesUpdated = (rates: { silver?: number | null; gold?: number | null }) => {
+  const parts = [
+    rates.silver ? `Silver ₹${rates.silver.toLocaleString('en-IN')}/g` : null,
+    rates.gold ? `Gold 22K ₹${rates.gold.toLocaleString('en-IN')}/g` : null,
+  ].filter(Boolean);
+  if (parts.length === 0) return Promise.resolve();
+  return notificationService.notifyAllCustomers({
+    kind: 'rates_updated',
+    title: "Today's rates are updated",
+    body: `Today's rates are updated — ${parts.join(', ')}. Prices across the shop now reflect today's rate.`,
+    route: '/',
+  });
+};

@@ -368,7 +368,7 @@ describe('SavingsReminderService — Diwali drop-out after consecutive missed mo
       { type: 'DIWALI', maxConsecutiveMissedMonths: 3 },
     ] as never);
     const updateSpy = jest.spyOn(SavingsRepository.prototype, 'updateById').mockResolvedValue({} as never);
-    const whatsappSpy = jest.spyOn(whatsapp, 'sendWhatsAppText').mockResolvedValue({} as never);
+    const whatsappSpy = jest.spyOn(whatsapp, 'sendDeepavaliSchemeDropped').mockResolvedValue({} as never);
 
     const result = await new SavingsReminderService().runDailyReminders(now);
 

@@ -47,11 +47,7 @@ export class OfflineSaleService {
     const saleLocation = String(input.saleLocation ?? '').trim();
 
     const breakdown = await this.price(input);
-    await this.stockService.reserveForOrder(
-      breakdown.items,
-      staffId,
-      saleLocation ? `Offline sale — ${saleLocation}` : 'Offline sale',
-    );
+    await this.stockService.reserveForOrder(breakdown.items);
 
     try {
       const order = await this.orderRepository.create({
@@ -81,6 +77,11 @@ export class OfflineSaleService {
         totalAmount: breakdown.grandTotal,
         tax: breakdown.taxAmount,
       });
+      await this.stockService.recordSale(
+        breakdown.items,
+        staffId,
+        `In-store sale ${order.invoiceNumber}${saleLocation ? ` — ${saleLocation}` : ''}`,
+      );
       // Re-read with the joins so the response carries the seller's name for the invoice.
       return (await this.orderRepository.findById(order._id)) ?? order;
     } catch (error) {

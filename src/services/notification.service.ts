@@ -39,6 +39,23 @@ export class NotificationService {
     }
   }
 
+  /**
+   * The same notification to every customer's inbox and devices. Best-effort like notifyUser.
+   * shortcut: one FCM request per token in parallel (fine for hundreds of devices); move to
+   * FCM topics if the customer base reaches tens of thousands.
+   */
+  public async notifyAllCustomers(n: NotifyInput): Promise<void> {
+    try {
+      const inboxes = await this.notifications.createForAllCustomers(n);
+      const tokens = await this.tokens.tokensForAllCustomers();
+      const result = await this.push(tokens, { title: n.title, body: n.body, data: { route: n.route ?? '', kind: n.kind } });
+      if (result.invalidTokens.length) await this.tokens.removeTokens(result.invalidTokens);
+      Logger.info(`[notify] ${n.kind}: ${inboxes} inboxes, ${result.sent} pushes`);
+    } catch (error) {
+      Logger.error(`[notify] broadcast ${n.kind} failed: ${String(error)}`);
+    }
+  }
+
   public async registerToken(userId: string, token: unknown, platform: unknown): Promise<void> {
     const t = typeof token === 'string' ? token.trim() : '';
     if (!t || t.length > 4096) throw new AppError('token is required', 400);

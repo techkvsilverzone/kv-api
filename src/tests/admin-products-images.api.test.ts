@@ -19,7 +19,7 @@ describe('Product images write-side normalization', () => {
     const spy = jest
       .spyOn(ProductRepository.prototype, 'create')
       .mockImplementation(async (data: any) => ({ _id: 'p1', quantity: data.quantity ?? 0, ...data }) as never);
-    jest.spyOn(InventoryRepository.prototype, 'ensureStock').mockResolvedValue(undefined as never);
+    jest.spyOn(InventoryRepository.prototype, 'setStock').mockResolvedValue({ previous: 0, current: 2 });
     return spy;
   }
 

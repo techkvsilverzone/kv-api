@@ -24,15 +24,17 @@ export class ProductService {
     this.pricingService = new PricingService();
   }
 
-  public async createProduct(data: any) {
+  /** `userId` (the admin/staff creating it) is recorded on the "Opening stock" ledger row. */
+  public async createProduct(data: any, userId?: string) {
     const payload = await this.validateCreatePayload(data);
     try {
       const product = await this.productRepository.create(payload);
 
       // Seed the inventory stock document from the product's listed quantity so
-      // Inventory.currentStock is the single source of truth from the start.
+      // Inventory.currentStock is the single source of truth from the start, with an
+      // "Opening stock" IN row when it starts above zero.
       try {
-        await this.inventoryRepository.ensureStock(product._id.toString(), Number(product.quantity) || 0);
+        await this.inventoryRepository.setStock(product._id.toString(), Number(product.quantity) || 0, 'Opening stock', String(userId ?? ''));
       } catch (stockError) {
         Logger.error(`Inventory init failed for ${product._id}: ${stockError instanceof Error ? stockError.message : String(stockError)}`);
       }
@@ -162,11 +164,18 @@ export class ProductService {
     });
   }
 
-  public async updateProduct(id: string, data: any) {
+  /**
+   * A quantity in the update sets the inventory stock (the source of truth) to it, with an
+   * IN/OUT ledger row for the difference performed by `userId`.
+   */
+  public async updateProduct(id: string, data: any, userId?: string) {
     const payload = await this.validateUpdatePayload(data);
     try {
       const product = await this.productRepository.update(id, payload);
       if (!product) throw new AppError('Product not found', 404);
+      if (payload.quantity !== undefined) {
+        await this.inventoryRepository.setStock(id, Number(payload.quantity), 'Stock edited on product', String(userId ?? ''));
+      }
       return product;
     } catch (error) {
       if (error instanceof AppError) throw error;

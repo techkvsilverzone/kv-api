@@ -36,7 +36,46 @@ export class ActivityReportService {
     return { from: start, to: end };
   }
 
+  /** The Summary tab on its own: what the Reports menu shows for the `activity` key. */
+  public async summaryRows(range: { from: string; to: string }): Promise<ReportRows> {
+    return (await this.gather(range)).summaryRows;
+  }
+
   public async build(range: { from: string; to: string }): Promise<{ buffer: Buffer; filename: string; summary: string }> {
+    const { summaryRows, orders, items, enrolments, payments, schemeChanges, rates, products, stock, customers } =
+      await this.gather(range);
+    const sum = (rows: ReportRows, key: string) => rows.reduce((t, row) => t + (Number(row[key]) || 0), 0);
+
+    const workbook = new ExcelJS.Workbook();
+    workbook.creator = 'KV Silver Zone';
+    const addSheet = (name: string, rows: ReportRows) => {
+      const sheet = workbook.addWorksheet(name, { views: [{ state: 'frozen', ySplit: 1 }] });
+      const headers = rows.length ? Object.keys(rows[0]) : ['No entries in this period'];
+      sheet.columns = headers.map((h) => ({ header: h, key: h, width: Math.min(Math.max(h.length + 4, 12), 40) }));
+      sheet.getRow(1).font = { bold: true };
+      rows.forEach((row) => sheet.addRow(row));
+    };
+    addSheet('Summary', summaryRows);
+    addSheet('Orders', orders);
+    addSheet('Order items', items);
+    addSheet('Scheme enrolments', enrolments);
+    addSheet('Scheme payments', payments);
+    addSheet('Scheme changes', schemeChanges);
+    addSheet('Rate changes', rates);
+    addSheet('Products', products);
+    addSheet('Stock movements', stock);
+    addSheet('New customers', customers);
+
+    const buffer = Buffer.from(await workbook.xlsx.writeBuffer());
+    const period = range.from === range.to ? range.from : `${range.from}_to_${range.to}`;
+    const summary =
+      `KV Silver Zone activity ${period.replace('_to_', ' to ')}: ${orders.length} orders ` +
+      `(₹${sum(orders, 'Grand total').toLocaleString('en-IN')}), ${payments.length} scheme payments ` +
+      `(₹${sum(payments, 'Amount').toLocaleString('en-IN')}), ${enrolments.length} enrolments.`;
+    return { buffer, filename: `kv-activity-${period}.xlsx`, summary };
+  }
+
+  private async gather(range: { from: string; to: string }) {
     const start = istMidnightUtc(range.from);
     const end = istMidnightUtc(nextDay(range.to));
     const r = this.repository;
@@ -67,34 +106,7 @@ export class ActivityReportService {
       { Item: 'Stock movements', Count: stock.length, 'Amount (₹)': null },
       { Item: 'New customers', Count: customers.length, 'Amount (₹)': null },
     ];
-
-    const workbook = new ExcelJS.Workbook();
-    workbook.creator = 'KV Silver Zone';
-    const addSheet = (name: string, rows: ReportRows) => {
-      const sheet = workbook.addWorksheet(name, { views: [{ state: 'frozen', ySplit: 1 }] });
-      const headers = rows.length ? Object.keys(rows[0]) : ['No entries in this period'];
-      sheet.columns = headers.map((h) => ({ header: h, key: h, width: Math.min(Math.max(h.length + 4, 12), 40) }));
-      sheet.getRow(1).font = { bold: true };
-      rows.forEach((row) => sheet.addRow(row));
-    };
-    addSheet('Summary', summaryRows);
-    addSheet('Orders', orders);
-    addSheet('Order items', items);
-    addSheet('Scheme enrolments', enrolments);
-    addSheet('Scheme payments', payments);
-    addSheet('Scheme changes', schemeChanges);
-    addSheet('Rate changes', rates);
-    addSheet('Products', products);
-    addSheet('Stock movements', stock);
-    addSheet('New customers', customers);
-
-    const buffer = Buffer.from(await workbook.xlsx.writeBuffer());
-    const period = range.from === range.to ? range.from : `${range.from}_to_${range.to}`;
-    const summary =
-      `KV Silver Zone activity ${period.replace('_to_', ' to ')}: ${orders.length} orders ` +
-      `(₹${sum(orders, 'Grand total').toLocaleString('en-IN')}), ${payments.length} scheme payments ` +
-      `(₹${sum(payments, 'Amount').toLocaleString('en-IN')}), ${enrolments.length} enrolments.`;
-    return { buffer, filename: `kv-activity-${period}.xlsx`, summary };
+    return { summaryRows, orders, items, enrolments, payments, schemeChanges, rates, products, stock, customers };
   }
 
   /** Builds the report and sends it to every admin's email and the admin WhatsApp number. */

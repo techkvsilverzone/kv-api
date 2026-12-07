@@ -119,6 +119,11 @@ export class InventoryService {
     };
   }
 
+  /** Every product with its live stock, threshold, status and last movement. */
+  public async getStockList() {
+    return this.inventoryRepository.findStockList();
+  }
+
   public async getLowStock() {
     const stocks = await this.inventoryRepository.findAllStock();
     return stocks

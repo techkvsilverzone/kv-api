@@ -49,9 +49,9 @@ export class OrderController {
     }
   };
 
-  public updateStatus = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  public updateStatus = async (req: AuthRequest, res: Response, next: NextFunction): Promise<void> => {
     try {
-      const order = await this.orderService.updateOrderStatus(req.params.id as string, req.body.status);
+      const order = await this.orderService.updateOrderStatus(req.params.id as string, req.body.status, String(req.user!._id));
       res.status(200).json(order);
     } catch (error) {
       next(error);

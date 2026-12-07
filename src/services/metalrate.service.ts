@@ -3,6 +3,12 @@ import { notifyAdmin } from '../utils/whatsapp';
 import { IMetalRate, MetalType } from '../domain/rates';
 import { MetalRateRepository } from '../repositories/metalrate.repository';
 import { istDayKey, istMidnightUtc } from '../utils/time';
+import { notifyRatesUpdated } from './customerNotifications';
+import Logger from '../utils/logger';
+
+/** ISO time, or null for a missing value or the 1970 placeholder the mapper uses for NULL. */
+const isoOrNull = (d: Date | null | undefined): string | null =>
+  d instanceof Date && d.getTime() > 0 ? d.toISOString() : null;
 
 export interface MetalRateResponse {
   id: string;
@@ -12,6 +18,8 @@ export interface MetalRateResponse {
   ratePerGram: number;
   ratePerKg: number;
   createdAt: string;
+  /** When the row was last saved: the apps show "Prices updated today at 10:05". */
+  updatedAt: string | null;
   updatedBy?: string;
 }
 
@@ -60,7 +68,21 @@ export class MetalRateService {
       `${normalized.metal === 'GOLD' ? 'Gold 22K' : 'Silver'} rate set to ₹${normalized.ratePerGram}/g for ${istDayKey(normalized.date)}${updatedBy ? ` by ${updatedBy}` : ''}`,
       'admin_rate_updated',
     );
+    // created_at = updated_at only on the INSERT, i.e. the first save of this day's rate.
+    const firstSave = isoOrNull(rate.updatedAt) !== null && rate.createdAt.getTime() === rate.updatedAt.getTime();
+    if (firstSave && istDayKey(normalized.date) === istDayKey()) void this.announceTodaysRates();
     return this.toResponse(rate);
+  }
+
+  /** Customer in-app notification with today's rates. Never blocks or fails the rate save. */
+  private async announceTodaysRates(): Promise<void> {
+    try {
+      const today = await this.metalRateRepository.findToday();
+      const rateOf = (metal: MetalType) => today.find((r) => r.metal === metal)?.ratePerGram ?? null;
+      await notifyRatesUpdated({ silver: rateOf('SILVER'), gold: rateOf('GOLD') });
+    } catch (error) {
+      Logger.error(`[rates] customer rates notification failed: ${String(error)}`);
+    }
   }
 
   private normalizeUpsertInput(payload: MetalRateUpsertInput): {
@@ -123,6 +145,7 @@ export class MetalRateService {
       ratePerGram: rate.ratePerGram,
       ratePerKg: rate.ratePerKg,
       createdAt: rate.createdAt.toISOString(),
+      updatedAt: isoOrNull(rate.updatedAt),
       ...(rate.updatedBy ? { updatedBy: rate.updatedBy } : {}),
     };
   }

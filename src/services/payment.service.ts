@@ -114,7 +114,7 @@ export class PaymentService {
     }
 
     // I9: reserve stock atomically before persisting the order.
-    await this.stockService.reserveForOrder(breakdown.items, userId, 'Customer order');
+    await this.stockService.reserveForOrder(breakdown.items);
 
     let order;
     try {
@@ -145,6 +145,7 @@ export class PaymentService {
       await this.stockService.releaseForOrder(breakdown.items, userId);
       throw error;
     }
+    await this.stockService.recordSale(breakdown.items, userId, `Online order ${order.invoiceNumber}`);
 
     // Increment coupon usage only after the order is persisted.
     if (breakdown.couponCode) {
@@ -178,6 +179,7 @@ export class PaymentService {
           invoiceNumber: order.invoiceNumber,
           amount: order.grandTotal || order.totalAmount,
           paymentMethod: order.paymentMethod,
+          orderId: order._id,
         });
       }
     } catch (error) {

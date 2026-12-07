@@ -23,6 +23,7 @@ import { GiftVoucherController } from '../controllers/giftVoucher.controller';
 import { SchemePlanController } from '../controllers/schemePlan.controller';
 import { IdProofController } from '../controllers/idProof.controller';
 import { ActivityReportService } from '../services/activityReport.service';
+import { ReportService } from '../services/report.service';
 import { protect, admin, adminOrStaff } from '../middlewares/auth.middleware';
 
 const filterConfigRepository = new FilterConfigRepository();
@@ -635,7 +636,7 @@ router.delete('/products/:id', admin, productController.deleteProduct);
  *             properties:
  *               status:
  *                 type: string
- *                 description: New order status
+ *                 description: "New order status. Moving to Cancelled puts the items back into stock once (IN rows 'Order cancelled INV-…'); a Cancelled order cannot be moved to another status (400)."
  *     responses:
  *       200:
  *         description: Order updated
@@ -1793,6 +1794,16 @@ router.post('/inventory/outward', admin, inventoryController.outward);
  *                   type: array
  *                   items:
  *                     type: object
+ *                     properties:
+ *                       id: { type: string }
+ *                       type: { type: string, enum: [IN, OUT] }
+ *                       productId: { type: string }
+ *                       productName: { type: string }
+ *                       quantity: { type: integer }
+ *                       reason: { type: string }
+ *                       date: { type: string, format: date-time }
+ *                       performedBy: { type: string }
+ *                       performedByName: { type: string }
  *       401:
  *         $ref: '#/components/responses/Unauthorized'
  *       403:
@@ -1940,6 +1951,46 @@ router.get('/inventory/low-stock', admin, inventoryController.getLowStock);
  *         $ref: '#/components/responses/Forbidden'
  */
 router.get('/inventory/summary', admin, inventoryController.getSummary);
+
+/**
+ * @openapi
+ * /admin/inventory/stock:
+ *   get:
+ *     summary: Live stock of every product (active and inactive) with status and last movement
+ *     tags: [Admin]
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       200:
+ *         description: One row per product, sorted by name
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 status:
+ *                   type: string
+ *                 data:
+ *                   type: array
+ *                   items:
+ *                     type: object
+ *                     properties:
+ *                       productId: { type: string }
+ *                       name: { type: string }
+ *                       code: { type: string, description: product_group_code }
+ *                       category: { type: string }
+ *                       weight: { type: number }
+ *                       isActive: { type: boolean }
+ *                       currentStock: { type: integer }
+ *                       threshold: { type: integer }
+ *                       status: { type: string, enum: [IN_STOCK, LOW, OUT] }
+ *                       lastMovementAt: { type: string, format: date-time, nullable: true }
+ *       401:
+ *         $ref: '#/components/responses/Unauthorized'
+ *       403:
+ *         $ref: '#/components/responses/Forbidden'
+ */
+router.get('/inventory/stock', admin, inventoryController.getStock);
 
 /**
  * @openapi
@@ -2635,7 +2686,7 @@ const activityReportService = new ActivityReportService();
  * @swagger
  * /admin/reports/activity:
  *   get:
- *     summary: Download the activity report (Excel, one tab per activity) for an IST date range (admin)
+ *     summary: "Download the activity report (Excel, one tab per activity) for an IST date range (admin). Browser navigations (Accept text/html) get the workbook; API calls get the JSON report as GET /admin/reports/{key} with key=activity."
  *     tags: [Admin]
  *     security:
  *       - bearerAuth: []
@@ -2651,6 +2702,12 @@ const activityReportService = new ActivityReportService();
  *       403: { description: Not an admin }
  */
 router.get('/reports/activity', admin, async (req: Request, res: Response, next: NextFunction) => {
+  // The original download link is a browser navigation (Accept: text/html); API calls (fetch,
+  // Accept */* or JSON) fall through to GET /reports/:key, which answers with the JSON report.
+  if (!String(req.headers.accept ?? '').includes('text/html')) {
+    next();
+    return;
+  }
   try {
     const range = activityReportService.resolveRange(req.query.from, req.query.to);
     const { buffer, filename } = await activityReportService.build(range);
@@ -2686,6 +2743,182 @@ router.post('/reports/activity/send', admin, async (req: Request, res: Response,
   try {
     const range = activityReportService.resolveRange(req.body?.from, req.body?.to);
     res.status(200).json(await activityReportService.send(range));
+  } catch (error) {
+    next(error);
+  }
+});
+
+const reportService = new ReportService();
+
+/**
+ * @swagger
+ * /admin/reports:
+ *   get:
+ *     summary: The owner's reports, for the Reports menu (admin)
+ *     tags: [Admin]
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       200:
+ *         description: Every report
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 status: { type: string }
+ *                 data:
+ *                   type: array
+ *                   items:
+ *                     type: object
+ *                     properties:
+ *                       key: { type: string, example: sales-summary }
+ *                       name: { type: string, example: Daily sales }
+ *                       description: { type: string }
+ *                       group: { type: string, enum: [Sales, Savings schemes, Stock, Daily] }
+ *       403: { description: Not an admin }
+ */
+router.get('/reports', admin, (_req: Request, res: Response) => {
+  res.status(200).json({ status: 'success', data: reportService.list() });
+});
+
+/**
+ * @swagger
+ * /admin/reports/{key}/download:
+ *   get:
+ *     summary: Download a report as an Excel file (admin). `activity` gives the multi-tab workbook.
+ *     tags: [Admin]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - { in: path, name: key, required: true, schema: { type: string } }
+ *       - { in: query, name: from, schema: { type: string, format: date }, description: 'YYYY-MM-DD (IST), default today' }
+ *       - { in: query, name: to, schema: { type: string, format: date }, description: 'YYYY-MM-DD (IST), default = from' }
+ *     responses:
+ *       200:
+ *         description: 'The .xlsx file, Content-Disposition attachment; filename="kv-<key>-<period>.xlsx"'
+ *         content:
+ *           application/vnd.openxmlformats-officedocument.spreadsheetml.sheet: {}
+ *       400: { description: Bad date range }
+ *       403: { description: Not an admin }
+ *       404: { description: Unknown report }
+ */
+router.get('/reports/:key/download', admin, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const range = reportService.resolveRange(req.query.from, req.query.to);
+    const { buffer, filename } = await reportService.download(String(req.params.key), range);
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.send(buffer);
+  } catch (error) {
+    next(error);
+  }
+});
+
+/**
+ * @swagger
+ * /admin/reports/{key}/share:
+ *   post:
+ *     summary: Send a report's Excel file by email or WhatsApp (admin)
+ *     description: Without recipients, email goes to every active admin and WhatsApp to the shop's admin number. WhatsApp uses the kv_report_document template.
+ *     tags: [Admin]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - { in: path, name: key, required: true, schema: { type: string } }
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [channel]
+ *             properties:
+ *               from: { type: string, format: date }
+ *               to: { type: string, format: date }
+ *               channel: { type: string, enum: [email, whatsapp] }
+ *               recipients: { type: array, items: { type: string }, description: 'Email addresses, or 10-digit Indian mobiles' }
+ *     responses:
+ *       200:
+ *         description: Who it reached
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 status: { type: string }
+ *                 data:
+ *                   type: object
+ *                   properties:
+ *                     sentTo: { type: array, items: { type: string } }
+ *                     failed: { type: array, items: { type: string } }
+ *       400: { description: Bad channel, date range or recipient }
+ *       403: { description: Not an admin }
+ *       404: { description: Unknown report }
+ */
+router.post('/reports/:key/share', admin, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const range = reportService.resolveRange(req.body?.from, req.body?.to);
+    const data = await reportService.share(String(req.params.key), range, req.body?.channel, req.body?.recipients);
+    res.status(200).json({ status: 'success', data });
+  } catch (error) {
+    next(error);
+  }
+});
+
+/**
+ * @swagger
+ * /admin/reports/{key}:
+ *   get:
+ *     summary: A report as a table for an IST date range (admin). Snapshot reports (stock-summary, scheme-active) ignore the range.
+ *     tags: [Admin]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - { in: path, name: key, required: true, schema: { type: string } }
+ *       - { in: query, name: from, schema: { type: string, format: date }, description: 'YYYY-MM-DD (IST), default today' }
+ *       - { in: query, name: to, schema: { type: string, format: date }, description: 'YYYY-MM-DD (IST), default = from' }
+ *     responses:
+ *       200:
+ *         description: The report
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 status: { type: string }
+ *                 data:
+ *                   type: object
+ *                   properties:
+ *                     key: { type: string }
+ *                     title: { type: string }
+ *                     from: { type: string, format: date }
+ *                     to: { type: string, format: date }
+ *                     columns:
+ *                       type: array
+ *                       items:
+ *                         type: object
+ *                         properties:
+ *                           key: { type: string }
+ *                           label: { type: string }
+ *                           type: { type: string, enum: [text, number, money, grams, date, percent] }
+ *                     rows: { type: array, items: { type: object, additionalProperties: true } }
+ *                     totals: { type: object, additionalProperties: { type: number } }
+ *                     summary:
+ *                       type: array
+ *                       items:
+ *                         type: object
+ *                         properties:
+ *                           label: { type: string }
+ *                           value: { type: string }
+ *       400: { description: Bad date range }
+ *       403: { description: Not an admin }
+ *       404: { description: Unknown report }
+ */
+router.get('/reports/:key', admin, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const range = reportService.resolveRange(req.query.from, req.query.to);
+    res.status(200).json({ status: 'success', data: await reportService.run(String(req.params.key), range) });
   } catch (error) {
     next(error);
   }

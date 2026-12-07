@@ -8,6 +8,8 @@ export interface LegacySilverRateResponse {
   ratePerGram: number;
   ratePerKg: number;
   createdAt: string;
+  /** When the row was last saved (ISO), null if unknown. */
+  updatedAt: string | null;
   updatedBy?: string;
 }
 
@@ -58,6 +60,7 @@ export class SilverRateService {
     ratePerGram: number;
     ratePerKg: number;
     createdAt: string;
+    updatedAt: string | null;
     updatedBy?: string;
   }): LegacySilverRateResponse {
     return {
@@ -67,6 +70,7 @@ export class SilverRateService {
       ratePerGram: rate.ratePerGram,
       ratePerKg: rate.ratePerKg,
       createdAt: rate.createdAt,
+      updatedAt: rate.updatedAt,
       ...(rate.updatedBy ? { updatedBy: rate.updatedBy } : {}),
     };
   }

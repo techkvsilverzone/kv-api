@@ -1,3 +1,4 @@
+import { AuthRequest } from '../middlewares/auth.middleware';
 import { Request, Response, NextFunction } from 'express';
 import { ProductService } from '../services/product.service';
 
@@ -71,18 +72,18 @@ export class ProductController {
     }
   };
 
-  public createProduct = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  public createProduct = async (req: AuthRequest, res: Response, next: NextFunction): Promise<void> => {
     try {
-      const product = await this.productService.createProduct(req.body);
+      const product = await this.productService.createProduct(req.body, req.user?._id?.toString());
       res.status(201).json(product);
     } catch (error) {
       next(error);
     }
   };
 
-  public updateProduct = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  public updateProduct = async (req: AuthRequest, res: Response, next: NextFunction): Promise<void> => {
     try {
-      const product = await this.productService.updateProduct(req.params.id as string, req.body);
+      const product = await this.productService.updateProduct(req.params.id as string, req.body, req.user?._id?.toString());
       res.status(200).json(product);
     } catch (error) {
       next(error);
