@@ -36,6 +36,15 @@ export function toAddressResponse(a: IAddress | Record<string, any>) {
   };
 }
 
+/** A customer's referral code: KV + their account id (referrals carry no reward, so guessable is fine). */
+export const referralCodeFor = (userId: string) => `KV${userId}`;
+
+/** The account id inside a referral code, or null if it isn't one. */
+export const userIdFromReferralCode = (code: unknown): string | null => {
+  const m = /^KV(\d{1,18})$/i.exec(String(code ?? '').trim());
+  return m ? m[1] : null;
+};
+
 /** Strips passwordHash, adds the computed role, and normalizes embedded addresses. */
 export function toUserResponse(user: any) {
   const plain = user?.toObject ? user.toObject() : user;
@@ -46,6 +55,8 @@ export function toUserResponse(user: any) {
   return {
     ...safeUser,
     role: computeRole(safeUser),
+    // Shared as a code or a /signup?ref= link; signup resolves it back to this user's mobile.
+    ...(safeUser._id ? { referralCode: referralCodeFor(String(safeUser._id)) } : {}),
     ...(Array.isArray(addresses) ? { addresses: addresses.map(toAddressResponse) } : {}),
   };
 }

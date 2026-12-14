@@ -160,6 +160,16 @@
   created_at  timestamp with time zone NOT NULL DEFAULT now()
   updated_at  timestamp with time zone NOT NULL DEFAULT now()
 
+### metal_rate_changes  (added 2026-12-14: one row per rate save)
+  id  bigint NOT NULL
+  rate_date  date NOT NULL
+  metal  character varying(20) NOT NULL
+  karat  integer
+  rate_per_gram  numeric(14,4) NOT NULL
+  rate_per_kg  numeric(14,2) NOT NULL
+  updated_by  character varying(200)
+  changed_at  timestamp with time zone NOT NULL DEFAULT now()
+
 ### order_items  (rows: 0)
   id  bigint NOT NULL
   legacy_mongo_id  character varying(24)
@@ -540,6 +550,7 @@
   created_at  timestamp with time zone NOT NULL DEFAULT now()
   updated_at  timestamp with time zone NOT NULL DEFAULT now()
   phone_verified  boolean NOT NULL DEFAULT false
+  referred_by_phone  character varying(15)
 
 ### wishlist_items  (rows: 0)
   id  bigint NOT NULL

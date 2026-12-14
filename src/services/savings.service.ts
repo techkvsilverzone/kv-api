@@ -229,8 +229,7 @@ export class SavingsService {
 
     const month = scheme.payments.length + 1;
     const materialWeight = metal ? round3(amount / rate) : 0;
-    // FLEXIBLE plans earn the month's % of the amount paid as a rupee bonus (2026-12: kept as
-    // money, not converted to grams), paid on completion.
+    // FLEXIBLE plans earn the month's % of the amount paid as a bonus, paid on completion.
     const interestPercent = isFlexible ? flexibleInterestPercent(scheme.startDate, new Date(), plan?.monthlyInterestPercents) : 0;
     const devidentAmount = round2((amount * interestPercent) / 100);
     const isFirstPayment = scheme.payments.length === 0 && !scheme.passbookNumber;
@@ -243,8 +242,10 @@ export class SavingsService {
         materialRate: rate,
         materialWeight,
         devidentAmount,
-        devidentMaterialRate: 0,
-        devidentMaterialWeight: 0,
+        // Owner (2026-12-14): the bonus is added as the plan's metal at the same day's rate, and the
+        // passbook shows that rate and weight. Still paid only on completion, forfeited on early exit.
+        devidentMaterialRate: devidentAmount > 0 ? rate : 0,
+        devidentMaterialWeight: devidentAmount > 0 && rate > 0 ? round3(devidentAmount / rate) : 0,
         method: opts.method,
         razorpayOrderId: opts.razorpayOrderId,
         razorpayPaymentId: opts.razorpayPaymentId,

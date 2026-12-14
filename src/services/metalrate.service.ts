@@ -48,6 +48,13 @@ export class MetalRateService {
     return rates.map((rate) => this.toResponse(rate));
   }
 
+  /** Admin rate log: one entry per save, with the time it was saved. */
+  public async getChanges(days: number): Promise<Array<MetalRateResponse & { changedAt: string }>> {
+    const sanitizedDays = Math.min(Math.max(Math.floor(days) || 30, 1), 366);
+    const changes = await this.metalRateRepository.findChanges(sanitizedDays);
+    return changes.map((c) => ({ ...this.toResponse(c), changedAt: c.changedAt.toISOString() }));
+  }
+
   public async getAllRates(metal?: MetalType): Promise<MetalRateResponse[]> {
     const rates = await this.metalRateRepository.findAll(metal);
     return rates.map((rate) => this.toResponse(rate));

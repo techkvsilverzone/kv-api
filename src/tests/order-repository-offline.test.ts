@@ -40,7 +40,7 @@ describe('OrderRepository.create — channels', () => {
     expect(params[2]).toBe('Delivered');
     expect(params[4]).toBe('Paid');
     expect(params.slice(26)).toEqual(['OFFLINE', '9', 'Anna Nagar stall', 'STORE']);
-    expect(calls.find((c) => c.sql.includes('INSERT INTO orders'))!.sql).toContain("CASE WHEN $3 = 'Delivered' THEN NOW() END");
+    expect(calls.find((c) => c.sql.includes('INSERT INTO orders'))!.sql).toContain("CASE WHEN $3::varchar = 'Delivered' THEN NOW() END");
     expect(order).toMatchObject({ userId: null, channel: 'OFFLINE', soldBy: { _id: '9', name: 'Counter Staff' }, saleLocation: 'Stall' });
   });
 

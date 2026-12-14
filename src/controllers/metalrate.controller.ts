@@ -28,6 +28,14 @@ export class MetalRateController {
     }
   };
 
+  public getChanges = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      res.status(200).json(await this.metalRateService.getChanges(Number(req.query.days) || 30));
+    } catch (error) {
+      next(error);
+    }
+  };
+
   public getAllRates = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const rates = await this.metalRateService.getAllRates();

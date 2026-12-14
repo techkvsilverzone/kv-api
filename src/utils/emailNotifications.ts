@@ -405,6 +405,7 @@ export async function sendContactUsEmail(input: {
   email: string;
   subject: string;
   message: string;
+  phone?: string;
 }): Promise<void> {
   await sendEmail({
     to: [{ email: ADMIN_EMAIL, name: 'KV Silver Zone Admin' }],
@@ -416,6 +417,7 @@ export async function sendContactUsEmail(input: {
       detailsTable: buildDetailsTable([
         { label: 'Name', value: input.name },
         { label: 'Email', value: input.email },
+        ...(input.phone ? [{ label: 'Mobile', value: input.phone }] : []),
         { label: 'Subject', value: input.subject },
         { label: 'Message', value: input.message },
       ]),

@@ -4,7 +4,7 @@ import { CouponRepository } from '../repositories/coupon.repository';
 import { StallConfigRepository } from '../repositories/stallConfig.repository';
 import { AppError, EMAIL_IN_USE_MESSAGE } from '../utils/appError';
 import { generateToken } from '../utils/jwt';
-import { toUserResponse, toAddressResponse } from '../utils/userResponse';
+import { toUserResponse, toAddressResponse, userIdFromReferralCode } from '../utils/userResponse';
 import { toIndianMobile, isIndianMobile } from '../utils/phone';
 import bcrypt from 'bcryptjs';
 
@@ -43,6 +43,7 @@ export class UserService {
     const user = await this.userRepository.create({
       ...data,
       isStallRegistration: stallEventHonoured,
+      referredByPhone: await this.resolveReferrer(data, data.phone),
     });
     const token = generateToken(user._id.toString());
 
@@ -64,6 +65,25 @@ export class UserService {
     }
 
     return { user: toUserResponse(user), token, ...(promoCoupon ? { promoCoupon } : {}) };
+  }
+
+  /**
+   * The referrer's mobile for a new account: from `referralCode` (code or link, KV<id>) when it
+   * names an active customer, else a typed `referredByPhone`. An unknown code is ignored, not an error,
+   * so a stale link never blocks signing up. Never the new customer's own number.
+   */
+  private async resolveReferrer(data: any, ownPhone: string): Promise<string | null> {
+    const referrerId = userIdFromReferralCode(data?.referralCode);
+    let phone = '';
+    if (referrerId) {
+      const referrer = await this.userRepository.findById(referrerId);
+      if (referrer?.isActive && referrer.phone) phone = toIndianMobile(referrer.phone);
+    }
+    if (!phone && data?.referredByPhone) {
+      phone = toIndianMobile(data.referredByPhone);
+      if (!isIndianMobile(phone)) throw new AppError('Referrer mobile must be a valid 10-digit Indian mobile number', 400);
+    }
+    return phone && phone !== ownPhone ? phone : null;
   }
 
   public async login(data: any) {
@@ -94,6 +114,14 @@ export class UserService {
         throw new AppError('phone must be a valid 10-digit Indian mobile number', 400);
       }
     }
+    if (data?.referredByPhone !== undefined) {
+      // Admin/staff set or clear the referrer by hand ('' clears it).
+      const ref = data.referredByPhone ? toIndianMobile(data.referredByPhone) : '';
+      if (ref && !isIndianMobile(ref)) {
+        throw new AppError('Referrer mobile must be a valid 10-digit Indian mobile number', 400);
+      }
+      data.referredByPhone = ref || null;
+    }
     const user = await this.userRepository.update(userId, data);
     if (!user) throw new AppError('User not found', 404);
     return toUserResponse(user);
@@ -106,7 +134,7 @@ export class UserService {
     if (target.isAdmin || target.role === 'staff') {
       throw new AppError('Only an admin can edit staff or admin accounts', 403);
     }
-    const STAFF_EDITABLE = ['name', 'email', 'phone', 'dateOfBirth', 'anniversaryDate'] as const;
+    const STAFF_EDITABLE = ['name', 'email', 'phone', 'dateOfBirth', 'anniversaryDate', 'referredByPhone'] as const;
     const changes: Record<string, unknown> = {};
     for (const key of STAFF_EDITABLE) {
       if (data?.[key] !== undefined) changes[key] = data[key];
@@ -126,6 +154,9 @@ export class UserService {
       if (data?.[key] !== undefined) changes[key] = data[key];
     }
 
+    if (changes.phone !== undefined && !String(changes.phone ?? '').trim()) {
+      throw new AppError('Mobile number is required', 400);
+    }
     if (changes.phone !== undefined) {
       const current = await this.userRepository.findById(userId);
       if (current && toIndianMobile(changes.phone) !== toIndianMobile(current.phone)) {

@@ -358,6 +358,8 @@ const options: swaggerJsdoc.Options = {
             password: { type: 'string', format: 'password' },
             phone: { type: 'string', description: 'Required 10-digit Indian mobile number — a verification code (WhatsApp, or email while WhatsApp OTP is disabled) is sent to it on signup.' },
             stallEvent: { type: 'boolean', description: 'Issues a 10% single-use promo coupon' },
+            referralCode: { type: 'string', example: 'KV80', description: "The referrer's code (from a /signup?ref= link); stores their mobile as referredByPhone. Unknown codes are ignored." },
+            referredByPhone: { type: 'string', description: "Referrer's 10-digit mobile, typed by hand (used when no valid referralCode)" },
           },
         },
         LoginInput: {

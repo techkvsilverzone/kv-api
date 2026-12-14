@@ -240,6 +240,18 @@ describe('PricingService.computeCheckout — gift wrap', () => {
     expect(wrapped.giftWrapFee).toBe(0);
     expect(wrapped.grandTotal).toBeCloseTo(plain.grandTotal);
   });
+  it('bills an in-store sale without GST when asked (withoutGst)', async () => {
+    jest.spyOn(service, 'getCurrentRatePerGram').mockResolvedValue(100);
+    jest.spyOn(ProductRepository.prototype, 'findById').mockResolvedValue(product as never);
+    jest.spyOn(PricingConfigRepository.prototype, 'getGstPercent').mockResolvedValue(3);
+
+    const withGst = await service.computeCheckout({ items: [{ product: 'p1', quantity: 1 }] });
+    const noGst = await service.computeCheckout({ items: [{ product: 'p1', quantity: 1 }], withoutGst: true });
+
+    expect(withGst.taxAmount).toBeGreaterThan(0);
+    expect(noGst).toMatchObject({ gstPercent: 0, taxAmount: 0 });
+    expect(noGst.grandTotal).toBeCloseTo(withGst.grandTotal - withGst.taxAmount);
+  });
 });
 
 describe('gold pricing', () => {

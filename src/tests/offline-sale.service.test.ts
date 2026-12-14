@@ -46,7 +46,7 @@ describe('OfflineSaleService', () => {
   it('prices without delivery, reduces stock and records a paid, delivered OFFLINE order for a walk-in', async () => {
     const order = await new OfflineSaleService().create('9', sale);
 
-    expect(computeCheckout).toHaveBeenCalledWith({ items: sale.items, couponCode: null, address: null });
+    expect(computeCheckout).toHaveBeenCalledWith({ items: sale.items, couponCode: null, address: null, withoutGst: false });
     expect(reserve).toHaveBeenCalledWith(breakdown.items);
     expect(recordSale).toHaveBeenCalledWith(breakdown.items, '9', 'In-store sale INV-2026-000042 — Anna Nagar stall');
     expect(create).toHaveBeenCalledWith(
@@ -100,7 +100,7 @@ describe('OfflineSaleService', () => {
   it('quotes the same totals without saving anything', async () => {
     const quote = await new OfflineSaleService().quote({ items: sale.items, couponCode: 'DIWALI10' });
 
-    expect(computeCheckout).toHaveBeenCalledWith({ items: sale.items, couponCode: 'DIWALI10', address: null });
+    expect(computeCheckout).toHaveBeenCalledWith({ items: sale.items, couponCode: 'DIWALI10', address: null, withoutGst: false });
     expect(quote).toMatchObject({ subtotal: 2000, taxAmount: 60, grandTotal: 2060, items: [{ name: 'Silver Ring', unitPrice: 1000 }] });
     expect(reserve).not.toHaveBeenCalled();
     expect(create).not.toHaveBeenCalled();

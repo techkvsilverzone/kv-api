@@ -39,6 +39,8 @@ export interface IUser {
   dateOfBirth?: Date | null;
   /** Used for the daily WhatsApp wedding-anniversary-wish cron. */
   anniversaryDate?: Date | null;
+  /** Mobile number of the customer who referred this one (from a referral code/link, or set by admin). */
+  referredByPhone?: string | null;
   addresses: IAddress[];
   createdAt: Date | null;
   updatedAt: Date | null;

@@ -692,10 +692,10 @@ describe('SavingsService — FLEXIBLE payment mode (item 4, KV Smart Purchase Pl
 
     await new SavingsService().recordPaymentAsAdmin('s1', 1000, undefined, 'admin1');
 
-    // ₹1,000 at ₹200/g = 5 g; 7% of ₹1,000 = ₹70 bonus kept in rupees.
+    // ₹1,000 at ₹200/g = 5 g; 7% of ₹1,000 = ₹70 bonus, shown as 0.35 g at the same rate.
     expect(recordSpy).toHaveBeenCalledWith(
       's1',
-      expect.objectContaining({ amount: 1000, materialWeight: 5, devidentAmount: 70, devidentMaterialRate: 0, devidentMaterialWeight: 0 }),
+      expect.objectContaining({ amount: 1000, materialWeight: 5, devidentAmount: 70, devidentMaterialRate: 200, devidentMaterialWeight: 0.35 }),
       true,
       'SMT',
     );

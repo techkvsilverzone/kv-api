@@ -13,6 +13,8 @@ interface OfflineSaleInput {
   paymentMethod?: string;
   saleLocation?: string | null;
   customer?: { name?: string; phone?: string; address?: string } | null;
+  /** Bill without GST (e.g. an unbilled counter sale). */
+  withoutGst?: boolean;
 }
 
 /**
@@ -97,7 +99,12 @@ export class OfflineSaleService {
       throw new AppError('Gift vouchers cannot be sold through in-store billing', 400);
     }
     // No address: an in-store sale has no delivery fee.
-    return this.pricingService.computeCheckout({ items, couponCode: input.couponCode || null, address: null });
+    return this.pricingService.computeCheckout({
+      items,
+      couponCode: input.couponCode || null,
+      address: null,
+      withoutGst: input.withoutGst === true,
+    });
   }
 
   private shape(b: CheckoutBreakdown) {

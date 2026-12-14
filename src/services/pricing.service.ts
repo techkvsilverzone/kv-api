@@ -338,6 +338,8 @@ export class PricingService {
     address?: CheckoutAddress | null;
     pincode?: string | null;
     giftWrap?: boolean;
+    /** In-store billing only: sell without GST (gstPercent 0). */
+    withoutGst?: boolean;
   }): Promise<CheckoutBreakdown> {
     const rawItems = Array.isArray(input.items) ? input.items : [];
     if (rawItems.length === 0) {
@@ -428,7 +430,7 @@ export class PricingService {
 
     // 2. GST (admin-configurable, defaults to 3%) on the DISCOUNTED taxable
     //    subtotal. Gift vouchers are tax-inclusive and excluded from the base.
-    const gstPercent = await this.pricingConfigRepository.getGstPercent();
+    const gstPercent = input.withoutGst ? 0 : await this.pricingConfigRepository.getGstPercent();
     const discountedTaxable = Math.max(0, round2(taxableSubtotal - discount));
     const taxAmount = round2(discountedTaxable * (gstPercent / 100));
 

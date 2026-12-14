@@ -93,6 +93,26 @@ router.get('/silver-rates', protect, adminOrStaff, silverRateController.getAllRa
 
 /**
  * @openapi
+ * /admin/rate-changes:
+ *   get:
+ *     summary: Every saved silver/gold rate, newest first (several per day when rates change during the day)
+ *     tags: [Admin]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: query
+ *         name: days
+ *         schema: { type: integer, default: 30, maximum: 366 }
+ *     responses:
+ *       200:
+ *         description: Rate changes; changedAt is when each was saved, date is the rate's day
+ *       401:
+ *         $ref: '#/components/responses/Unauthorized'
+ */
+router.get('/rate-changes', protect, adminOrStaff, metalRateController.getChanges);
+
+/**
+ * @openapi
  * /admin/silver-rates:
  *   post:
  *     summary: Upsert today's silver rate for a purity
@@ -366,6 +386,7 @@ router.get('/orders', orderController.getAllOrders);
  *                     quantity: { type: integer }
  *                     variantWeight: { type: string }
  *               couponCode: { type: string }
+ *               withoutGst: { type: boolean, description: 'Bill without GST (gstPercent 0)' }
  *     responses:
  *       200:
  *         description: Line prices, subtotal, discount, GST and grand total
@@ -405,6 +426,7 @@ router.post('/offline-sales/quote', offlineSaleController.quote);
  *               paymentMethod: { type: string, enum: [cash, upi, card] }
  *               couponCode: { type: string }
  *               saleLocation: { type: string, example: 'Anna Nagar stall' }
+ *               withoutGst: { type: boolean, description: 'Bill without GST (gstPercent 0)' }
  *               customer:
  *                 type: object
  *                 properties:

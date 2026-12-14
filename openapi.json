@@ -917,6 +917,15 @@
           "stallEvent": {
             "type": "boolean",
             "description": "Issues a 10% single-use promo coupon"
+          },
+          "referralCode": {
+            "type": "string",
+            "example": "KV80",
+            "description": "The referrer's code (from a /signup?ref= link); stores their mobile as referredByPhone. Unknown codes are ignored."
+          },
+          "referredByPhone": {
+            "type": "string",
+            "description": "Referrer's 10-digit mobile, typed by hand (used when no valid referralCode)"
           }
         }
       },
@@ -1547,6 +1556,38 @@
         }
       }
     },
+    "/admin/rate-changes": {
+      "get": {
+        "summary": "Every saved silver/gold rate, newest first (several per day when rates change during the day)",
+        "tags": [
+          "Admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "query",
+            "name": "days",
+            "schema": {
+              "type": "integer",
+              "default": 30,
+              "maximum": 366
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Rate changes; changedAt is when each was saved, date is the rate's day"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
     "/admin/gold-rates": {
       "get": {
         "summary": "Get all gold rate records",
@@ -1853,6 +1894,10 @@
                   },
                   "couponCode": {
                     "type": "string"
+                  },
+                  "withoutGst": {
+                    "type": "boolean",
+                    "description": "Bill without GST (gstPercent 0)"
                   }
                 }
               }
@@ -1923,6 +1968,10 @@
                   "saleLocation": {
                     "type": "string",
                     "example": "Anna Nagar stall"
+                  },
+                  "withoutGst": {
+                    "type": "boolean",
+                    "description": "Bill without GST (gstPercent 0)"
                   },
                   "customer": {
                     "type": "object",

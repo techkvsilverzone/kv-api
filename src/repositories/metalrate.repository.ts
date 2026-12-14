@@ -5,6 +5,10 @@ import { toDate, toNum } from '../infrastructure/postgres/mapping';
 
 export { IMetalRate, MetalType };
 
+export interface IMetalRateChange extends IMetalRate {
+  changedAt: Date;
+}
+
 export interface MetalRateUpsertParams {
   date: Date;
   metal: MetalType;
@@ -91,6 +95,22 @@ export class MetalRateRepository {
     return rows.map(mapRate);
   }
 
+  /** Every saved rate (several a day when it is updated morning/noon/evening), newest first. */
+  public async findChanges(days: number): Promise<IMetalRateChange[]> {
+    const fromKey = istDayKey(
+      new Date(istMidnightUtc(istDayKey()).getTime() - days * 24 * 60 * 60 * 1000),
+    );
+    const rows = await queryRows<MetalRateRow & { changed_at: Date }>(
+      `SELECT id, rate_date, metal, karat, rate_per_gram, rate_per_kg, updated_by,
+              changed_at AS created_at, changed_at AS updated_at, changed_at
+       FROM metal_rate_changes
+       WHERE rate_date >= $1
+       ORDER BY changed_at DESC, id DESC`,
+      [fromKey],
+    );
+    return rows.map((r) => ({ ...mapRate(r), changedAt: toDate(r.changed_at) ?? new Date(0) }));
+  }
+
   public async findAll(metal?: MetalType): Promise<IMetalRate[]> {
     const values: unknown[] = [];
     let where = '';
@@ -123,16 +143,24 @@ export class MetalRateRepository {
 
     // The unique index is on (rate_date, metal, COALESCE(karat, -1)), so the
     // conflict target has to restate that expression to be matched.
+    // metal_rates keeps one row per day (what prices use); every save, including a second
+    // update the same day, is also appended to metal_rate_changes in the same statement.
     const row = await queryOne<MetalRateRow>(
-      `INSERT INTO metal_rates (rate_date, metal, karat, rate_per_gram, rate_per_kg, updated_by)
-       VALUES ($1, $2, $3, $4, $5, $6)
-       ON CONFLICT (rate_date, metal, COALESCE(karat, -1)) DO UPDATE SET
-         rate_per_gram = EXCLUDED.rate_per_gram,
-         rate_per_kg   = EXCLUDED.rate_per_kg,
-         updated_by    = EXCLUDED.updated_by,
-         updated_at    = NOW()
-       RETURNING id, rate_date, metal, karat, rate_per_gram, rate_per_kg, updated_by,
-                 created_at, updated_at`,
+      `WITH saved AS (
+         INSERT INTO metal_rates (rate_date, metal, karat, rate_per_gram, rate_per_kg, updated_by)
+         VALUES ($1, $2, $3, $4, $5, $6)
+         ON CONFLICT (rate_date, metal, COALESCE(karat, -1)) DO UPDATE SET
+           rate_per_gram = EXCLUDED.rate_per_gram,
+           rate_per_kg   = EXCLUDED.rate_per_kg,
+           updated_by    = EXCLUDED.updated_by,
+           updated_at    = NOW()
+         RETURNING id, rate_date, metal, karat, rate_per_gram, rate_per_kg, updated_by,
+                   created_at, updated_at
+       ), logged AS (
+         INSERT INTO metal_rate_changes (rate_date, metal, karat, rate_per_gram, rate_per_kg, updated_by, changed_at)
+         SELECT rate_date, metal, karat, rate_per_gram, rate_per_kg, updated_by, updated_at FROM saved
+       )
+       SELECT * FROM saved`,
       [dayKey, params.metal, params.karat, params.ratePerGram, ratePerKg, params.updatedBy ?? null],
     );
 
