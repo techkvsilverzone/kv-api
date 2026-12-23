@@ -60,7 +60,8 @@ describe('admin WhatsApp alerts', () => {
         name: 'kv_savings_payment',
         components: [
           { type: 'body', parameters: [{ text: '5,000' }, { text: 'KVG-0042' }, { text: '25,000' }] },
-          { type: 'button', sub_type: 'url', index: '0', parameters: [{ text: 'KVG-0042' }] },
+          // Signed link: the passbook opens from WhatsApp without signing in (utils/shareToken.ts).
+          { type: 'button', sub_type: 'url', index: '0', parameters: [{ text: expect.stringMatching(/^KVG-0042_[0-9a-f]{20}$/) }] },
         ],
       },
     });

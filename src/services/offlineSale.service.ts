@@ -4,6 +4,8 @@ import { PricingService, type CheckoutBreakdown, type CheckoutItemInput } from '
 import { StockService } from './stock.service';
 import { AppError } from '../utils/appError';
 import { isIndianMobile, toIndianMobile } from '../utils/phone';
+import { resolveBuyerTaxId } from '../utils/buyerTaxId';
+import { walletService } from './wallet.service';
 
 export const OFFLINE_PAYMENT_METHODS = ['cash', 'upi', 'card'] as const;
 
@@ -13,8 +15,10 @@ interface OfflineSaleInput {
   paymentMethod?: string;
   saleLocation?: string | null;
   customer?: { name?: string; phone?: string; address?: string } | null;
-  /** Bill without GST (e.g. an unbilled counter sale). */
+  /** Bill without GST: issued as an ESTIMATE (EST-… number), not a tax invoice. */
   withoutGst?: boolean;
+  /** PAN / GSTIN, required above ₹50,000 (utils/buyerTaxId.ts). */
+  buyer?: unknown;
 }
 
 /**
@@ -30,7 +34,7 @@ export class OfflineSaleService {
 
   /** Authoritative totals for the counter screen, before the sale is confirmed. */
   public async quote(input: OfflineSaleInput) {
-    return this.shape(await this.price(input));
+    return this.shape(await this.price(input), input.withoutGst === true);
   }
 
   public async create(staffId: string, input: OfflineSaleInput) {
@@ -49,11 +53,15 @@ export class OfflineSaleService {
     const saleLocation = String(input.saleLocation ?? '').trim();
 
     const breakdown = await this.price(input);
+    const buyer = resolveBuyerTaxId(input.buyer, breakdown.grandTotal);
+    const billType = input.withoutGst === true ? 'ESTIMATE' : 'INVOICE';
     await this.stockService.reserveForOrder(breakdown.items);
 
     try {
       const order = await this.orderRepository.create({
         channel: 'OFFLINE',
+        billType,
+        buyer,
         user: customer?._id ?? null,
         soldBy: staffId,
         saleLocation: saleLocation || null,
@@ -84,6 +92,7 @@ export class OfflineSaleService {
         staffId,
         `In-store sale ${order.invoiceNumber}${saleLocation ? ` — ${saleLocation}` : ''}`,
       );
+      await walletService.rewardReferrer(customer?._id);
       // Re-read with the joins so the response carries the seller's name for the invoice.
       return (await this.orderRepository.findById(order._id)) ?? order;
     } catch (error) {
@@ -107,7 +116,7 @@ export class OfflineSaleService {
     });
   }
 
-  private shape(b: CheckoutBreakdown) {
+  private shape(b: CheckoutBreakdown, withoutGst = false) {
     return {
       items: b.items.map((i) => ({
         product: i.product,
@@ -123,6 +132,7 @@ export class OfflineSaleService {
       gstPercent: b.gstPercent,
       taxAmount: b.taxAmount,
       grandTotal: b.grandTotal,
+      billType: withoutGst ? 'ESTIMATE' : 'INVOICE',
     };
   }
 }

@@ -4,6 +4,8 @@ import {
   IMaturityBenefits,
   ISavings,
   ISavingsPayment,
+  SAVINGS_PAYMENT_METHODS,
+  SavingsPaymentMethod,
 } from '../domain/savings';
 import { queryOne, queryRows, withTransaction } from '../infrastructure/postgres/pool';
 import { financialYearCode } from '../utils/time';
@@ -41,6 +43,7 @@ interface SavingsRow {
   plan_id: string | null;
   metal: string | null;
   plan_name: string;
+  holder_name: string | null;
   monthly_amount: number;
   duration: number;
   bonus_amount: number;
@@ -77,6 +80,7 @@ const PAYMENTS_JSON = `
           'razorpayOrderId', sp.razorpay_order_id,
           'razorpayPaymentId', sp.razorpay_payment_id,
           'recordedBy', sp.recorded_by::text,
+          'reference', sp.reference,
           'dueMonthKey', sp.due_month_key
         )
         ORDER BY sp.id
@@ -122,7 +126,7 @@ const MATURITY_JSON = `
   ) AS maturity_benefits`;
 
 const SAVINGS_COLUMNS = `
-  s.id, s.user_id, s.passbook_number, s.scheme_type, s.plan_id, s.metal, s.plan_name,
+  s.id, s.user_id, s.passbook_number, s.scheme_type, s.plan_id, s.metal, s.plan_name, s.holder_name,
   s.monthly_amount, s.duration, s.bonus_amount, s.total_paid, s.status, s.start_date,
   s.created_at, s.updated_at`;
 
@@ -150,7 +154,8 @@ const mapPayment = (raw: Record<string, any>): ISavingsPayment => ({
   devidentAmount: toNum(raw.devidentAmount),
   devidentMaterialRate: toNum(raw.devidentMaterialRate),
   devidentMaterialWeight: toNum(raw.devidentMaterialWeight),
-  method: raw.method === 'CASH' ? 'CASH' : 'ONLINE',
+  method: (SAVINGS_PAYMENT_METHODS as readonly string[]).includes(raw.method) ? raw.method : 'ONLINE',
+  reference: raw.reference ?? null,
   razorpayOrderId: raw.razorpayOrderId ?? null,
   razorpayPaymentId: raw.razorpayPaymentId ?? null,
   recordedBy: raw.recordedBy ?? null,
@@ -205,6 +210,7 @@ const mapSavings = (row: SavingsRow): ISavings => ({
   planId: row.plan_id === null ? null : String(row.plan_id),
   metal: (row.metal as ISavings['metal']) ?? null,
   planName: row.plan_name,
+  holderName: row.holder_name ?? null,
   monthlyAmount: toNum(row.monthly_amount),
   duration: toNum(row.duration),
   bonusAmount: toNum(row.bonus_amount),
@@ -227,6 +233,7 @@ const UPDATABLE_COLUMNS: Record<string, string> = {
   planId: 'plan_id',
   metal: 'metal',
   planName: 'plan_name',
+  holderName: 'holder_name',
   monthlyAmount: 'monthly_amount',
   duration: 'duration',
   bonusAmount: 'bonus_amount',
@@ -275,8 +282,8 @@ export class SavingsRepository {
       const inserted = await client.query<{ id: string }>(
         `INSERT INTO savings_accounts
            (user_id, scheme_type, plan_id, metal, plan_name, monthly_amount, duration,
-            bonus_amount, total_paid, status, start_date)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+            bonus_amount, total_paid, status, start_date, holder_name)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
          RETURNING id`,
         [
           userId,
@@ -292,6 +299,7 @@ export class SavingsRepository {
           Number(data.totalPaid || 0),
           'Active',
           data.startDate || new Date(),
+          data.holderName ? String(data.holderName).trim().slice(0, 200) : null,
         ],
       );
 
@@ -441,7 +449,8 @@ export class SavingsRepository {
       devidentAmount?: number;
       devidentMaterialRate?: number;
       devidentMaterialWeight?: number;
-      method: 'ONLINE' | 'CASH';
+      method: SavingsPaymentMethod;
+      reference?: string | null;
       razorpayOrderId?: string;
       razorpayPaymentId?: string;
       recordedBy?: string;
@@ -464,8 +473,8 @@ export class SavingsRepository {
         `INSERT INTO savings_payments
            (savings_account_id, month, amount, paid_at, material_rate, material_weight,
             devident_amount, devident_material_rate, devident_material_weight,
-            method, razorpay_order_id, razorpay_payment_id, recorded_by, due_month_key)
-         VALUES ($1,$2,$3,NOW(),$4,$5,$11,$12,$13,$6,$7,$8,$9,$10)`,
+            method, razorpay_order_id, razorpay_payment_id, recorded_by, due_month_key, reference)
+         VALUES ($1,$2,$3,NOW(),$4,$5,$11,$12,$13,$6,$7,$8,$9,$10,$14)`,
         [
           id,
           row.month,
@@ -480,6 +489,7 @@ export class SavingsRepository {
           row.devidentAmount ?? 0,
           row.devidentMaterialRate ?? 0,
           row.devidentMaterialWeight ?? 0,
+          row.reference ? String(row.reference).trim().slice(0, 100) : null,
         ],
       );
 

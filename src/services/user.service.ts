@@ -7,6 +7,7 @@ import { generateToken } from '../utils/jwt';
 import { toUserResponse, toAddressResponse, userIdFromReferralCode } from '../utils/userResponse';
 import { toIndianMobile, isIndianMobile } from '../utils/phone';
 import bcrypt from 'bcryptjs';
+import { walletService } from './wallet.service';
 
 export class UserService {
   private userRepository: UserRepository;
@@ -64,7 +65,14 @@ export class UserService {
       promoCoupon = coupon.code;
     }
 
-    return { user: toUserResponse(user), token, ...(promoCoupon ? { promoCoupon } : {}) };
+    const joiningBonus = await walletService.grantJoiningBonus(user);
+
+    return {
+      user: toUserResponse(user),
+      token,
+      ...(promoCoupon ? { promoCoupon } : {}),
+      ...(joiningBonus > 0 ? { joiningBonus } : {}),
+    };
   }
 
   /**

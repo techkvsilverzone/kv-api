@@ -4,6 +4,7 @@ import { UserRepository } from '../repositories/user.repository';
 import { InventoryRepository } from '../repositories/inventory.repository';
 import { CategoryRepository } from '../repositories/category.repository';
 import { PricingService } from './pricing.service';
+import { PurchaseService } from './purchase.service';
 import { AppError } from '../utils/appError';
 import { sendNewProductPromotion } from '../utils/emailNotifications';
 import Logger from '../utils/logger';
@@ -15,6 +16,7 @@ export class ProductService {
   private inventoryRepository: InventoryRepository;
   private categoryRepository: CategoryRepository;
   private pricingService: PricingService;
+  private purchaseService: PurchaseService;
 
   constructor() {
     this.productRepository = new ProductRepository();
@@ -22,26 +24,64 @@ export class ProductService {
     this.inventoryRepository = new InventoryRepository();
     this.categoryRepository = new CategoryRepository();
     this.pricingService = new PricingService();
+    this.purchaseService = new PurchaseService();
   }
 
   /** `userId` (the admin/staff creating it) is recorded on the "Opening stock" ledger row. */
   public async createProduct(data: any, userId?: string) {
     const payload = await this.validateCreatePayload(data);
+    // Optional purchase bill for the opening stock: validated before the product exists, so a bad
+    // bill never leaves a product behind without one.
+    const purchaseBill = data?.purchaseBill
+      ? await this.purchaseService.validate(
+          {
+            ...data.purchaseBill,
+            items: [{
+              description: payload.name,
+              quantity: Number(payload.quantity) || 0,
+              weight: data.purchaseBill.weight ?? (Number(payload.weight) || 0) * (Number(payload.quantity) || 0),
+              ratePerGram: data.purchaseBill.ratePerGram,
+              amount: data.purchaseBill.amount,
+              gstPercent: data.purchaseBill.gstPercent,
+            }],
+          },
+          String(userId ?? ''),
+          { addStock: false },
+        )
+      : null;
     try {
       const product = await this.productRepository.create(payload);
 
       // Seed the inventory stock document from the product's listed quantity so
       // Inventory.currentStock is the single source of truth from the start, with an
-      // "Opening stock" IN row when it starts above zero.
+      // "Opening stock" (or "Purchase bill …") IN row when it starts above zero.
       try {
-        await this.inventoryRepository.setStock(product._id.toString(), Number(product.quantity) || 0, 'Opening stock', String(userId ?? ''));
+        await this.inventoryRepository.setStock(
+          product._id.toString(),
+          Number(product.quantity) || 0,
+          purchaseBill ? `Purchase bill ${purchaseBill.billNumber} — ${purchaseBill.supplier.name}` : 'Opening stock',
+          String(userId ?? ''),
+        );
       } catch (stockError) {
         Logger.error(`Inventory init failed for ${product._id}: ${stockError instanceof Error ? stockError.message : String(stockError)}`);
       }
 
+      // The product is saved either way: a failed bill comes back as a warning, not an error, so
+      // the form isn't resubmitted into a duplicate product.
+      let purchaseBillError: string | undefined;
+      if (purchaseBill) {
+        purchaseBill.items[0].productId = product._id.toString();
+        try {
+          await this.purchaseService.record(purchaseBill);
+        } catch (billError) {
+          Logger.error(`Purchase bill for new product ${product._id} failed: ${String(billError)}`);
+          purchaseBillError = 'The product was saved, but its purchase bill was not. Add the bill under Purchases.';
+        }
+      }
+
       this.dispatchPromotionalEmails(product);
 
-      return product;
+      return purchaseBillError ? { ...product, purchaseBillError } : product;
     } catch (error) {
       throw this.mapPersistenceError(error);
     }

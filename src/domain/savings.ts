@@ -1,3 +1,6 @@
+export const SAVINGS_PAYMENT_METHODS = ['ONLINE', 'CASH', 'UPI', 'CARD', 'BANK'] as const;
+export type SavingsPaymentMethod = (typeof SAVINGS_PAYMENT_METHODS)[number];
+
 /**
  * Savings domain models.
  *
@@ -35,8 +38,10 @@ export interface ISavingsPayment {
   devidentMaterialRate: number;
   /** `devidentAmount / devidentMaterialRate`, rounded to 3dp. 0 when there's no devident. */
   devidentMaterialWeight: number;
-  /** How this installment was collected. */
-  method: 'ONLINE' | 'CASH';
+  /** How this installment was collected: ONLINE = Razorpay; the rest were taken at the shop. */
+  method: SavingsPaymentMethod;
+  /** UPI / card / bank reference noted by staff for a shop collection. */
+  reference?: string | null;
   razorpayOrderId?: string | null;
   razorpayPaymentId?: string | null;
   /** Admin/staff user who entered a CASH row. Unset for ONLINE rows and the auto-credited bonus row. */
@@ -97,6 +102,8 @@ export interface ISavings {
   /** Which metal installments accumulate as. Unset for DIWALI (fixed hamper, not gram-based). */
   metal?: SchemeMetal | null;
   planName: string;
+  /** Whose scheme this is (one mobile can hold schemes for several family members). */
+  holderName?: string | null;
   monthlyAmount: number;
   duration: number;
   bonusAmount: number;

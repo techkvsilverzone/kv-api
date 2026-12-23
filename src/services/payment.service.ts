@@ -9,6 +9,10 @@ import { sendPaymentSuccessMessage, notifyAdmin } from '../utils/whatsapp';
 import { notifyOrderPlaced } from './customerNotifications';
 import { createRazorpayOrder, fetchRazorpayOrder, verifyRazorpaySignature } from '../utils/razorpay';
 import Logger from '../utils/logger';
+import { resolveBuyerTaxId } from '../utils/buyerTaxId';
+import { walletService } from './wallet.service';
+
+const round2 = (n: number) => Math.round(n * 100) / 100;
 
 export interface CreateOrderInput {
   items: CheckoutItemInput[];
@@ -18,6 +22,11 @@ export interface CreateOrderInput {
   pincode?: string | null;
   giftWrap?: boolean;
   currency?: string;
+  userId?: string;
+  /** Spend the customer's wallet balance on this order. */
+  useWallet?: boolean;
+  /** PAN / GSTIN, required above ₹50,000 (utils/buyerTaxId.ts). */
+  buyer?: unknown;
 }
 
 export class PaymentService {
@@ -52,11 +61,19 @@ export class PaymentService {
     if (breakdown.amountInPaise <= 0) {
       throw new AppError('Computed order amount is zero — nothing to charge', 400);
     }
+    // Checked before payment, so the customer isn't charged for an order that verify would refuse.
+    resolveBuyerTaxId(input.buyer, breakdown.grandTotal);
+
+    // shortcut: wallet leaves at least ₹1 for Razorpay (it can't take a ₹0 order); add a
+    // wallet-only checkout if balances ever cover whole orders.
+    const balance = input.useWallet && input.userId ? await walletService.getBalance(input.userId) : 0;
+    const walletAmount = round2(Math.max(0, Math.min(balance, breakdown.grandTotal - 1)));
+    const payablePaise = Math.round((breakdown.grandTotal - walletAmount) * 100);
 
     const razorpayOrder = await createRazorpayOrder(
-      breakdown.amountInPaise,
+      payablePaise,
       input.currency || 'INR',
-      `rcpt_${breakdown.amountInPaise}_${breakdown.items.length}`,
+      `rcpt_${payablePaise}_${breakdown.items.length}`,
     );
 
     return {
@@ -64,7 +81,7 @@ export class PaymentService {
       amount: razorpayOrder.amount,
       currency: razorpayOrder.currency,
       // Authoritative breakdown for display; the client must not recompute it.
-      breakdown: this.publicBreakdown(breakdown),
+      breakdown: { ...this.publicBreakdown(breakdown), walletBalance: balance, walletAmount, amountPayable: round2(payablePaise / 100) },
     };
   }
 
@@ -100,12 +117,22 @@ export class PaymentService {
       giftWrap: orderData.giftWrap === true,
     });
 
+    const buyer = resolveBuyerTaxId(orderData.buyer, breakdown.grandTotal);
+
     // For online payments, confirm the amount Razorpay actually captured equals
-    // the freshly recomputed amount. Closes the price-tampering loop.
+    // the freshly recomputed amount. Closes the price-tampering loop. With the wallet on, the
+    // difference is the wallet spend; the order insert debits it and refuses it above the balance.
+    let walletAmount = 0;
     if (!isCod) {
       const razorpayOrder = await fetchRazorpayOrder(razorpayOrderId);
       const chargedPaise = Number(razorpayOrder?.amount);
-      if (chargedPaise !== breakdown.amountInPaise) {
+      walletAmount = orderData.useWallet === true ? round2((breakdown.amountInPaise - chargedPaise) / 100) : 0;
+      if (
+        !Number.isFinite(chargedPaise) ||
+        walletAmount < 0 ||
+        (walletAmount === 0 && chargedPaise !== breakdown.amountInPaise) ||
+        (walletAmount > 0 && chargedPaise < 100)
+      ) {
         throw new AppError(
           'Payment amount does not match the server-computed order total',
           400,
@@ -139,6 +166,8 @@ export class PaymentService {
         grandTotal: breakdown.grandTotal,
         totalAmount: breakdown.grandTotal,
         tax: breakdown.taxAmount,
+        buyer,
+        walletAmount,
       });
     } catch (error) {
       // Compensate: order persistence failed after stock was reserved.
@@ -156,6 +185,7 @@ export class PaymentService {
     }
 
     await notifyOrderPlaced({ ...order, userId: order.userId ?? userId });
+    await walletService.rewardReferrer(userId);
     notifyAdmin(
       `New order ${order.invoiceNumber}: ₹${order.grandTotal ?? breakdown.grandTotal} paid online, ${breakdown.items.length} item(s), for ${orderData.shippingAddress?.name ?? 'a customer'}${orderData.shippingAddress?.phone ? ` (${orderData.shippingAddress.phone})` : ''}, ${orderData.shippingAddress?.city ?? ''}`.replace(/, $/, ''),
       'admin_order_placed',

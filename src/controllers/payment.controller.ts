@@ -12,12 +12,15 @@ export class PaymentController {
 
   public createOrder = async (req: AuthRequest, res: Response, next: NextFunction): Promise<void> => {
     try {
-      const { items, couponCode, pincode, shippingAddress, currency, giftWrap } = req.body;
+      const { items, couponCode, pincode, shippingAddress, currency, giftWrap, useWallet, buyer } = req.body;
       if (!Array.isArray(items) || items.length === 0) {
         throw new AppError('items (array of { product, quantity }) is required', 400);
       }
       // Amount is computed server-side from the cart; any client amount is ignored.
       const order = await this.paymentService.createRazorpayOrder({
+        userId: req.user!._id.toString(),
+        useWallet: useWallet === true,
+        buyer,
         items,
         couponCode,
         pincode,

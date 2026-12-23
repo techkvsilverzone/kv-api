@@ -1,4 +1,5 @@
 import Logger from './logger';
+import { shareParam } from './shareToken';
 import { sendEmail } from './email';
 import { config } from '../config';
 
@@ -225,7 +226,7 @@ export function buildOrderConfirmationInput(
     shippingAddress: order?.shippingAddress,
     paymentMethod: order?.paymentMethod ? String(order.paymentMethod).toUpperCase() : undefined,
     status: order?.status,
-    orderUrl: base ? `${base}/order/${orderId}` : undefined,
+    orderUrl: base ? `${base}/order/${orderId ? shareParam('order', String(orderId)) : ''}` : undefined,
   };
 }
 

@@ -1,3 +1,4 @@
+import { PoolClient } from 'pg';
 import {
   IInventory,
   IInventoryTransaction,
@@ -43,6 +44,36 @@ const withProductMirror = (inventoryWrite: string): string => `
   WITH inv AS (${inventoryWrite}),
        mirror AS (UPDATE products p SET quantity = inv.current_stock FROM inv WHERE p.id = inv.product_id)
   SELECT ${INVENTORY_COLUMNS} FROM inv`;
+
+/**
+ * Add each quantity to stock, mirror it to products.quantity and write an IN ledger row, on the
+ * caller's transaction (order cancelled → restock; purchase bill recorded → stock in).
+ */
+export async function addStockInTx(
+  client: PoolClient,
+  items: StockMovement[],
+  reason: string,
+  performedBy: string,
+): Promise<void> {
+  const lines = items
+    .map((i) => ({ id: toBigIntParam(i.productId), qty: Math.floor(Number(i.quantity)) }))
+    .filter((i): i is { id: string; qty: number } => !!i.id && i.qty > 0);
+  for (const line of lines) {
+    // eslint-disable-next-line no-await-in-loop
+    await client.query(
+      withProductMirror(`INSERT INTO inventory (product_id, current_stock) VALUES ($1, $2)
+       ON CONFLICT (product_id) DO UPDATE SET current_stock = inventory.current_stock + EXCLUDED.current_stock, updated_at = NOW()
+       RETURNING ${INVENTORY_COLUMNS}`),
+      [line.id, line.qty],
+    );
+    // eslint-disable-next-line no-await-in-loop
+    await client.query(
+      `INSERT INTO inventory_transactions (type, product_id, quantity, reason, performed_by)
+       VALUES ('IN', $1, $2, $3, $4)`,
+      [line.id, line.qty, reason, performedBy],
+    );
+  }
+}
 
 /** One row of GET /admin/inventory/stock. */
 export interface StockListRow {
@@ -239,28 +270,7 @@ export class InventoryRepository {
   public async restock(items: StockMovement[], reason: string, performedBy: string): Promise<void> {
     const by = toBigIntParam(performedBy);
     if (!by) throw new Error(`Invalid user id: ${performedBy}`);
-    const lines = items
-      .map((i) => ({ id: toBigIntParam(i.productId), qty: Math.floor(Number(i.quantity)) }))
-      .filter((i): i is { id: string; qty: number } => !!i.id && i.qty > 0);
-    if (lines.length === 0) return;
-
-    await withTransaction(async (client) => {
-      for (const line of lines) {
-        // eslint-disable-next-line no-await-in-loop
-        await client.query(
-          withProductMirror(`INSERT INTO inventory (product_id, current_stock) VALUES ($1, $2)
-           ON CONFLICT (product_id) DO UPDATE SET current_stock = inventory.current_stock + EXCLUDED.current_stock, updated_at = NOW()
-           RETURNING ${INVENTORY_COLUMNS}`),
-          [line.id, line.qty],
-        );
-        // eslint-disable-next-line no-await-in-loop
-        await client.query(
-          `INSERT INTO inventory_transactions (type, product_id, quantity, reason, performed_by)
-           VALUES ('IN', $1, $2, $3, $4)`,
-          [line.id, line.qty, reason, by],
-        );
-      }
-    });
+    await withTransaction((client) => addStockInTx(client, items, reason, by));
   }
 
   /** Every product (active and inactive) with its live stock, for the admin stock screen. */

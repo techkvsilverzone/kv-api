@@ -74,7 +74,9 @@ export class ProductController {
 
   public createProduct = async (req: AuthRequest, res: Response, next: NextFunction): Promise<void> => {
     try {
-      const product = await this.productService.createProduct(req.body, req.user?._id?.toString());
+      // Purchase costs are admin-only: staff can add products but not their purchase bills.
+      const body = req.user?.isAdmin ? req.body : { ...req.body, purchaseBill: undefined };
+      const product = await this.productService.createProduct(body, req.user?._id?.toString());
       res.status(201).json(product);
     } catch (error) {
       next(error);

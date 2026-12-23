@@ -3,7 +3,8 @@ import { SchemePlanRepository } from '../repositories/schemePlan.repository';
 import { UserRepository } from '../repositories/user.repository';
 import { PricingService } from './pricing.service';
 import { OtpService } from './otp.service';
-import { ISavings, ISchemePlan, SchemeType } from '../domain/savings';
+import { ISavings, ISchemePlan, SchemeType, SAVINGS_PAYMENT_METHODS, SavingsPaymentMethod } from '../domain/savings';
+import { walletService } from './wallet.service';
 import { sendSavingsPaymentSuccess, sendDiwaliSchemeCompleted, sendDiwaliRedemptionReady, notifyAdmin } from '../utils/whatsapp';
 import { createRazorpayOrder, fetchRazorpayOrder, verifyRazorpaySignature } from '../utils/razorpay';
 import { AppError } from '../utils/appError';
@@ -68,7 +69,7 @@ export class SavingsService {
   }
 
   /** Enrollment alone creates a scheme record but no passbook — that's issued on first payment. */
-  public async enroll(userId: string, data: any) {
+  public async enroll(userId: string, data: any, opts: { byShop?: boolean } = {}) {
     const schemeType = String(data.schemeType || 'SILVER_11_1') as SchemeType;
     if (!ENROLLABLE_TYPES.includes(schemeType)) {
       throw new AppError(`schemeType must be one of ${ENROLLABLE_TYPES.join(', ')}`, 400);
@@ -106,7 +107,15 @@ export class SavingsService {
     // admin-approved ID proof — so a customer can never end up enrolled by mistake, but the
     // check is instant/self-serve instead of waiting on async admin review. Checked last, after
     // the request itself is validated, so a bad request reports its own error first.
-    await this.otpService.verifyEnrollmentOtp(userId, data.otp);
+    // Owner (2026-12-23): one mobile may hold schemes for several people, so each scheme records
+    // whose it is. Clients require it; an older app that doesn't send it gets the account's name.
+    const holderName = String(data.holderName ?? '').trim().replace(/\s+/g, ' ').slice(0, 200);
+    if (data.holderName !== undefined && holderName.length < 2) {
+      throw new AppError('Enter the name of the person this scheme is for', 400);
+    }
+
+    // Owner (2026-12-23): the shop enrols customers at the counter without the customer's code.
+    if (!opts.byShop) await this.otpService.verifyEnrollmentOtp(userId, data.otp);
 
     const bonusAmount = plan.bonusMonths > 0 ? monthlyAmount * plan.bonusMonths : 0;
     // Diwali's gold portion is a VALUE, not a fixed weight — it's only known once
@@ -124,8 +133,10 @@ export class SavingsService {
         }
       : undefined;
 
+    const accountName = holderName ? null : (await this.userRepository.findById(userId).catch(() => null))?.name;
     const created = await this.savingsRepository.create({
       user: userId,
+      holderName: holderName || accountName || null,
       schemeType: plan.type,
       planId: plan._id,
       metal: plan.metal,
@@ -139,10 +150,28 @@ export class SavingsService {
     });
     const customer = await this.userRepository.findById(userId).catch(() => null);
     notifyAdmin(
-      `New savings enrolment: ${plan.name}${plan.paymentMode === 'FLEXIBLE' ? '' : ` at ₹${monthlyAmount}/month`} by ${customer?.name ?? 'a customer'}${customer?.phone ? ` (${customer.phone})` : ''}`,
+      `New savings enrolment: ${plan.name}${plan.paymentMode === 'FLEXIBLE' ? '' : ` at ₹${monthlyAmount}/month`} for ${created.holderName || customer?.name || 'a customer'}${customer?.phone ? ` (${customer.phone})` : ''}`,
       'admin_savings_enrolment',
     );
     return created;
+  }
+
+  /** Owner (2026-12-23): admin/staff open a scheme for an existing customer at the shop; no code needed. */
+  public async enrollForCustomer(customerId: string, data: any) {
+    await this.requireActiveCustomer(customerId);
+    if (String(data?.holderName ?? '').trim().length < 2) {
+      throw new AppError('Enter the name of the person this scheme is for', 400);
+    }
+    return this.enroll(customerId, {
+      ...data,
+      startDate: data?.startDate || new Date().toISOString().split('T')[0],
+    }, { byShop: true });
+  }
+
+  private async requireActiveCustomer(customerId: string) {
+    const user = await this.userRepository.findById(customerId);
+    if (!user) throw new AppError('Customer not found', 404);
+    if (user.isActive === false) throw new AppError('This customer account is deactivated', 400);
   }
 
   public async getMySchemes(userId: string) {
@@ -168,7 +197,8 @@ export class SavingsService {
     amount: number,
     opts: {
       materialRateOverride?: number;
-      method: 'ONLINE' | 'CASH';
+      method: SavingsPaymentMethod;
+      reference?: string | null;
       razorpayOrderId?: string;
       razorpayPaymentId?: string;
       recordedBy?: string;
@@ -247,6 +277,7 @@ export class SavingsService {
         devidentMaterialRate: devidentAmount > 0 ? rate : 0,
         devidentMaterialWeight: devidentAmount > 0 && rate > 0 ? round3(devidentAmount / rate) : 0,
         method: opts.method,
+        reference: opts.reference ?? null,
         razorpayOrderId: opts.razorpayOrderId,
         razorpayPaymentId: opts.razorpayPaymentId,
         recordedBy: opts.recordedBy,
@@ -259,7 +290,7 @@ export class SavingsService {
     );
     if (!updated) throw new AppError('Savings scheme not found', 404);
     notifyAdmin(
-      `Savings payment ₹${amount} ${opts.method === 'CASH' ? 'collected in cash' : 'paid online'}: ${updated.planName}, passbook ${updated.passbookNumber ?? '-'}${metal ? `, ${materialWeight} g at ₹${rate}/g` : ''}`,
+      `Savings payment ₹${amount} ${opts.method === 'ONLINE' ? 'paid online' : `collected at the shop (${opts.method})`}: ${updated.planName}, passbook ${updated.passbookNumber ?? '-'}${metal ? `, ${materialWeight} g at ₹${rate}/g` : ''}`,
       'admin_savings_payment',
     );
 
@@ -307,6 +338,7 @@ export class SavingsService {
   /** WhatsApp payment-success confirmation — best-effort, never blocks the response. */
   private async notifyPaymentSuccess(userId: string, updated: ISavings, amount: number) {
     await notifySavingsPayment(userId, updated, amount);
+    await walletService.rewardReferrer(userId);
     try {
       const user = await this.userRepository.findById(userId);
       if (user?.phone && updated.passbookNumber) {
@@ -423,10 +455,16 @@ export class SavingsService {
     amount: number,
     materialRateOverride: number | undefined,
     recordedBy: string,
+    payment: { method?: string; reference?: string | null } = {},
   ) {
+    const method = String(payment.method || 'CASH').toUpperCase() as SavingsPaymentMethod;
+    if (method === 'ONLINE' || !SAVINGS_PAYMENT_METHODS.includes(method)) {
+      throw new AppError('Payment mode must be one of CASH, UPI, CARD, BANK', 400);
+    }
     const updated = await this.applyPayment(schemeId, amount, {
       materialRateOverride,
-      method: 'CASH',
+      method,
+      reference: payment.reference,
       recordedBy,
     });
     const payments = await this.savingsRepository.getPayments(schemeId);
@@ -577,6 +615,12 @@ export class SavingsService {
       const planName = String(data.planName).trim();
       if (!planName) throw new AppError('planName cannot be empty', 400);
       update.planName = planName;
+    }
+
+    if (data.holderName !== undefined) {
+      const holderName = String(data.holderName ?? '').trim().replace(/\s+/g, ' ').slice(0, 200);
+      if (holderName.length < 2) throw new AppError('Enter the scheme holder\'s name', 400);
+      update.holderName = holderName;
     }
 
     if (data.schemeType !== undefined) {

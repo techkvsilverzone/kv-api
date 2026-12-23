@@ -18,6 +18,8 @@ import metalRateRoutes from './metalrate.routes';
 import deliveryRoutes from './delivery.routes';
 import shippingRoutes from './shipping.routes';
 import storeConfigRoutes from './storeConfig.routes';
+import publicRoutes from './public.routes';
+import adminCommerceRoutes from './adminCommerce.routes';
 import giftVoucherRoutes from './giftVoucher.routes';
 import pricingConfigRoutes from './pricingConfig.routes';
 import deliveryConfigRoutes from './deliveryConfig.routes';
@@ -52,6 +54,8 @@ router.use('/stall-config', stallConfigRoutes);
 router.use('/invoice-config', invoiceConfigRoutes);
 router.use('/scheme-plans', schemePlanRoutes);
 router.use('/webhooks/whatsapp', whatsappWebhookRoutes);
+router.use('/public', publicRoutes);
+router.use('/admin', adminCommerceRoutes);
 router.use('/admin', adminRoutes);
 router.use('/', miscRoutes);
 

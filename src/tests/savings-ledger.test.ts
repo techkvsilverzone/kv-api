@@ -280,6 +280,7 @@ describe('SavingsService — applyPayment (via recordPaymentAsAdmin)', () => {
         razorpayOrderId: undefined,
         razorpayPaymentId: undefined,
         recordedBy: 'admin1',
+        reference: null,
         dueMonthKey: currentMonthKey(),
       },
       true,

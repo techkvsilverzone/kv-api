@@ -219,6 +219,69 @@
   created_at  timestamp with time zone NOT NULL DEFAULT now()
   updated_at  timestamp with time zone NOT NULL DEFAULT now()
 
+### orders — columns added 2026-12-23 (database/postgres/2026-12-23_owner-changes.sql)
+  bill_type  character varying(10) NOT NULL DEFAULT 'INVOICE'   -- INVOICE | ESTIMATE (in-store without GST, EST-YYYY-NNNNNN)
+  buyer_type  character varying(12)   -- INDIVIDUAL | COMPANY; PAN/GSTIN required above ₹50,000
+  buyer_pan  character varying(10)
+  buyer_gstin  character varying(15)
+  buyer_company  character varying(200)
+  wallet_amount  numeric(14,2) NOT NULL DEFAULT 0   -- part of total_amount paid from the KV wallet
+
+### wallet_transactions  (added 2026-12-23 — same migration; balance = SUM(amount) per user)
+  id  bigint NOT NULL
+  user_id  bigint NOT NULL  -> users(id) ON DELETE CASCADE
+  amount  numeric(14,2) NOT NULL   -- + credit, − spent
+  kind  character varying(20) NOT NULL   -- JOINING_BONUS | REFERRAL | ORDER | ADJUSTMENT
+  note  text NOT NULL DEFAULT ''
+  order_id  bigint  -> orders(id) ON DELETE SET NULL
+  related_user_id  bigint  -> users(id) ON DELETE SET NULL   -- the referred customer, on REFERRAL rows
+  created_by  bigint  -> users(id) ON DELETE SET NULL
+  created_at  timestamp with time zone NOT NULL DEFAULT now()
+  UNIQUE (user_id) WHERE kind = 'JOINING_BONUS'; UNIQUE (related_user_id) WHERE kind = 'REFERRAL'
+
+### reward_config  (added 2026-12-23 — one row, key 'global'; both rewards start OFF)
+  key  character varying(50) NOT NULL DEFAULT 'global'
+  referral_enabled  boolean NOT NULL DEFAULT false
+  referral_amount  numeric(14,2) NOT NULL DEFAULT 100
+  joining_bonus_enabled  boolean NOT NULL DEFAULT false
+  joining_bonus_amount  numeric(14,2) NOT NULL DEFAULT 100
+  updated_at  timestamp with time zone NOT NULL DEFAULT now()
+
+### suppliers  (added 2026-12-23)
+  id  bigint NOT NULL
+  name  character varying(200) NOT NULL   -- UNIQUE (LOWER(name))
+  gstin  character varying(15)
+  phone  character varying(20)
+  address  text
+  created_at, updated_at  timestamp with time zone NOT NULL DEFAULT now()
+
+### purchase_bills  (added 2026-12-23; recording one adds its product lines to inventory)
+  id  bigint NOT NULL
+  supplier_id  bigint NOT NULL  -> suppliers(id)
+  bill_number  character varying(100) NOT NULL   -- UNIQUE (supplier_id, LOWER(bill_number))
+  bill_date  date NOT NULL
+  subtotal, tax_amount, total  numeric(14,2) NOT NULL DEFAULT 0
+  payment_status  character varying(10) NOT NULL DEFAULT 'UNPAID'   -- PAID | UNPAID
+  notes  text
+  attachment_url  text   -- unused for now
+  created_by  bigint  -> users(id) ON DELETE SET NULL
+  created_at, updated_at  timestamp with time zone NOT NULL DEFAULT now()
+
+### purchase_bill_items  (added 2026-12-23)
+  id  bigint NOT NULL
+  bill_id  bigint NOT NULL  -> purchase_bills(id) ON DELETE CASCADE
+  product_id  bigint  -> products(id) ON DELETE SET NULL   -- NULL: cost only, no stock change
+  description  character varying(300) NOT NULL
+  quantity  integer NOT NULL
+  weight  numeric(14,3) NOT NULL DEFAULT 0
+  rate_per_gram  numeric(14,4) NOT NULL DEFAULT 0
+  amount  numeric(14,2) NOT NULL   -- taxable value
+  gst_percent  numeric(6,2) NOT NULL DEFAULT 0
+  gst_amount  numeric(14,2) NOT NULL DEFAULT 0
+
+### savings_accounts.holder_name  character varying(200)   (added 2026-12-23: whose scheme it is)
+### savings_payments.reference  character varying(100)   (added 2026-12-23: UPI/txn id or receipt no. of a shop collection; method may now be CASH | UPI | CARD | BANK)
+
 ### notifications  (added 2026-10-31 — database/postgres/2026-10-31_notifications.sql)
   id  bigint NOT NULL (bigserial)
   user_id  bigint NOT NULL → users(id) ON DELETE CASCADE

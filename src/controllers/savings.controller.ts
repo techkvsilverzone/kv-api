@@ -85,6 +85,7 @@ export class SavingsController {
         amount,
         materialRate,
         req.user!._id.toString(),
+        { method: req.body.method, reference: req.body.reference },
       );
       res.status(200).json(scheme);
     } catch (error) {

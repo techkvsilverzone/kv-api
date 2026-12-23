@@ -34,7 +34,7 @@ interface ReportDef {
   key: string;
   name: string;
   description: string;
-  group: 'Sales' | 'Savings schemes' | 'Stock' | 'Daily';
+  group: 'Sales' | 'Savings schemes' | 'Stock' | 'Purchases' | 'Daily';
   columns: ReportColumn[];
   /** Stock-style reports describe "now" and ignore the date range. */
   snapshot?: boolean;
@@ -97,7 +97,7 @@ const REPORTS: ReportDef[] = [
   },
   {
     key: 'gst-summary', name: 'GST summary', group: 'Sales', rowLabel: 'Invoices',
-    description: 'Every invoice with its taxable value and GST, for filing returns.',
+    description: 'Every tax invoice with its taxable value and GST, for filing returns. Estimates (sales billed without GST) are left out.',
     columns: [
       col('invoice', 'Invoice no.', 'text'), col('date', 'Date', 'date'), col('customer', 'Customer', 'text'),
       col('channel', 'Bought through', 'text'), col('taxable', 'Taxable value', 'money'), col('gst', 'GST', 'money'),
@@ -181,6 +181,18 @@ const REPORTS: ReportDef[] = [
     ],
     summaryKeys: [],
     load: (s, e) => repo.stockMovements(s, e),
+  },
+  {
+    key: 'purchase-register', name: 'Purchase register', group: 'Purchases', rowLabel: 'Bills',
+    description: 'Every supplier bill by bill date: supplier, GSTIN, pieces, grams, taxable value, GST (input credit) and whether it is paid.',
+    columns: [
+      col('date', 'Bill date', 'date'), col('supplier', 'Supplier', 'text'), col('gstin', 'Supplier GSTIN', 'text'),
+      col('billNumber', 'Bill no.', 'text'), col('pieces', 'Pieces', 'number'), col('grams', 'Grams', 'grams'),
+      col('taxable', 'Taxable value', 'money'), col('gst', 'GST', 'money'), col('total', 'Bill total', 'money'),
+      col('paid', 'Paid', 'text'),
+    ],
+    summaryKeys: ['taxable', 'gst', 'total'],
+    load: (_s, _e, range) => repo.purchaseRegister(range.from, range.to),
   },
   {
     key: 'activity', name: 'Daily activity', group: 'Daily', rowLabel: 'Activities',

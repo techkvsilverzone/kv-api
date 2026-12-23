@@ -2,7 +2,8 @@ import { Router } from 'express';
 import { UserController } from '../controllers/user.controller';
 import { IdProofController } from '../controllers/idProof.controller';
 import { NotificationController } from '../controllers/notification.controller';
-import { protect } from '../middlewares/auth.middleware';
+import { protect, AuthRequest } from '../middlewares/auth.middleware';
+import { walletService } from '../services/wallet.service';
 
 const router = Router();
 const userController = new UserController();
@@ -84,6 +85,26 @@ router.put('/me', protect, userController.updateMe);
  *         $ref: '#/components/responses/Unauthorized'
  */
 router.get('/me/addresses', protect, userController.getAddresses);
+
+/**
+ * @openapi
+ * /users/me/wallet:
+ *   get:
+ *     summary: My wallet balance and history (joining bonus, referral rewards, spends)
+ *     tags: [Users]
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       200:
+ *         description: '{ balance, transactions: [{ _id, amount, kind, note, orderId, createdAt }] }'
+ */
+router.get('/me/wallet', protect, async (req: AuthRequest, res, next) => {
+  try {
+    res.status(200).json(await walletService.getWallet(String(req.user!._id)));
+  } catch (error) {
+    next(error);
+  }
+});
 
 /**
  * @openapi

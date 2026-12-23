@@ -1,4 +1,5 @@
 import https from 'https';
+import { shareParam } from './shareToken';
 import { config } from '../config';
 import Logger from './logger';
 import { toIndianMobile } from './phone';
@@ -267,7 +268,7 @@ export async function sendPaymentSuccessMessage(
 ): Promise<WhatsAppSendResult> {
   return sendTemplate(phone, 'paymentSuccess', 'payment_success', {
     params: [inr(input.amount), input.invoiceNumber, input.paymentMethod.toUpperCase()],
-    buttonParam: input.orderId ?? '',
+    buttonParam: input.orderId ? shareParam('order', input.orderId) : '',
   });
 }
 
@@ -285,7 +286,7 @@ export async function sendOrderStatusMessage(
   if (!template) return { sent: false, skippedReason: `no WhatsApp message for status ${input.status}` };
   return sendTemplate(phone, template, `order_${input.status.toLowerCase()}`, {
     params: [input.invoiceNumber],
-    buttonParam: input.orderId,
+    buttonParam: shareParam('order', input.orderId),
   });
 }
 
@@ -296,7 +297,7 @@ export async function sendSavingsPaymentSuccess(
 ): Promise<WhatsAppSendResult> {
   return sendTemplate(phone, 'savingsPayment', 'savings_payment_success', {
     params: [inr(input.amount), input.passbookNumber, inr(input.totalPaid)],
-    buttonParam: encodeURIComponent(input.passbookNumber),
+    buttonParam: encodeURIComponent(shareParam('passbook', input.passbookNumber)),
   });
 }
 
@@ -366,7 +367,7 @@ export async function sendDiwaliRedemptionReady(
 ): Promise<WhatsAppSendResult> {
   return sendTemplate(phone, 'deepavaliRedemption', 'diwali_redemption_ready', {
     params: [input.passbookNumber, input.goldGrams, inr(input.goldCoinValue), input.silverGrams, inr(input.giftsValue)],
-    buttonParam: encodeURIComponent(input.passbookNumber),
+    buttonParam: encodeURIComponent(shareParam('passbook', input.passbookNumber)),
   });
 }
 

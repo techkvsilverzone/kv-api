@@ -40,6 +40,17 @@ export interface IOrderUserRef {
 
 export type OrderChannel = 'ONLINE' | 'OFFLINE';
 
+/** INVOICE = billed with GST; ESTIMATE = an in-store sale billed without GST (EST-… number). */
+export type BillType = 'INVOICE' | 'ESTIMATE';
+
+/** Who the bill is for, required above BUYER_ID_THRESHOLD: an individual's PAN or a company's GSTIN. */
+export interface IBuyerTaxId {
+  type: 'INDIVIDUAL' | 'COMPANY';
+  pan?: string | null;
+  gstin?: string | null;
+  company?: string | null;
+}
+
 export interface IOrder {
   _id: string;
   /** Null for an in-store sale to a walk-in customer with no account. */
@@ -49,8 +60,12 @@ export interface IOrder {
   soldBy?: { _id: string; name: string } | null;
   /** Where an in-store sale happened, e.g. "Anna Nagar stall". */
   saleLocation?: string | null;
-  /** Sequential per-calendar-year tax invoice number, e.g. "INV-2026-000123". */
+  /** Sequential per-calendar-year number: "INV-2026-000123", or "EST-2026-000004" for an estimate. */
   invoiceNumber: string;
+  billType: BillType;
+  buyer?: IBuyerTaxId | null;
+  /** Wallet balance spent on this order (₹); the rest was paid by paymentMethod. */
+  walletAmount: number;
   status: string;
   paymentMethod: string;
   paymentStatus: string;

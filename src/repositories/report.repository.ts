@@ -86,9 +86,25 @@ export class ReportRepository {
                 (SELECT sum(i.total_price) FROM order_items i WHERE i.order_id = o.id AND i.is_gift_voucher), 0), 0)::float8 AS taxable,
               o.tax_amount::float8 AS gst, o.grand_total::float8 AS total
        FROM orders o LEFT JOIN users u ON u.id = o.user_id
-       WHERE ${IN_RANGE} AND ${SALE}
+       WHERE ${IN_RANGE} AND ${SALE} AND o.bill_type = 'INVOICE'
        ORDER BY o.created_at`,
       [from, to],
+    );
+  }
+
+  /** Every supplier bill in the range (bill dates, inclusive), for the buy side of the books. */
+  public async purchaseRegister(fromDay: string, toDay: string): Promise<Row[]> {
+    return queryRows(
+      `SELECT b.bill_date::text AS date, s.name AS supplier, COALESCE(s.gstin, '') AS gstin,
+              b.bill_number AS "billNumber",
+              (SELECT COALESCE(sum(i.quantity), 0)::int FROM purchase_bill_items i WHERE i.bill_id = b.id) AS pieces,
+              (SELECT COALESCE(sum(i.weight), 0)::float8 FROM purchase_bill_items i WHERE i.bill_id = b.id) AS grams,
+              b.subtotal::float8 AS taxable, b.tax_amount::float8 AS gst, b.total::float8 AS total,
+              CASE b.payment_status WHEN 'PAID' THEN 'Paid' ELSE 'Not paid' END AS paid
+       FROM purchase_bills b JOIN suppliers s ON s.id = b.supplier_id
+       WHERE b.bill_date >= $1::date AND b.bill_date <= $2::date
+       ORDER BY b.bill_date, b.id`,
+      [fromDay, toDay],
     );
   }
 

@@ -2,6 +2,7 @@ import { PoolClient } from 'pg';
 import { IOrder, IOrderItem, IShippingAddress } from '../domain/order';
 import { queryOne, queryRows, withTransaction } from '../infrastructure/postgres/pool';
 import { toBigIntParam, toBool, toDate, toNum } from '../infrastructure/postgres/mapping';
+import { debitWalletInTx } from './wallet.repository';
 
 export { IOrder, IOrderItem, IShippingAddress };
 
@@ -41,6 +42,12 @@ interface OrderRow {
   sold_by: string | null;
   sold_by_name: string | null;
   sale_location: string | null;
+  bill_type: string | null;
+  buyer_type: string | null;
+  buyer_pan: string | null;
+  buyer_gstin: string | null;
+  buyer_company: string | null;
+  wallet_amount: number | null;
   created_at: Date | null;
   updated_at: Date | null;
   items: unknown;
@@ -76,7 +83,8 @@ const ORDER_COLUMNS = `
   o.total_with_tax, o.delivery_fee, o.grand_total, o.total_amount, o.tax,
   o.shipping_name, o.shipping_phone, o.shipping_line1, o.shipping_line2,
   o.shipping_city, o.shipping_state, o.shipping_pincode, o.shipping_country,
-  o.delivered_at, o.channel, o.sold_by, o.sale_location, o.created_at, o.updated_at`;
+  o.delivered_at, o.channel, o.sold_by, o.sale_location, o.bill_type, o.buyer_type, o.buyer_pan,
+  o.buyer_gstin, o.buyer_company, o.wallet_amount, o.created_at, o.updated_at`;
 
 /** Without the customer join — used where `populate` was not applied. */
 const ORDER_SELECT = `
@@ -106,6 +114,16 @@ const mapOrder = (row: OrderRow): IOrder => ({
   soldBy: row.sold_by ? { _id: String(row.sold_by), name: row.sold_by_name ?? '' } : null,
   saleLocation: row.sale_location ?? null,
   invoiceNumber: row.invoice_number ?? '',
+  billType: row.bill_type === 'ESTIMATE' ? 'ESTIMATE' : 'INVOICE',
+  buyer: row.buyer_type
+    ? {
+        type: row.buyer_type === 'COMPANY' ? 'COMPANY' : 'INDIVIDUAL',
+        pan: row.buyer_pan,
+        gstin: row.buyer_gstin,
+        company: row.buyer_company,
+      }
+    : null,
+  walletAmount: toNum(row.wallet_amount),
   status: row.status,
   paymentMethod: row.payment_method,
   paymentStatus: row.payment_status,
@@ -155,7 +173,8 @@ const mapOrder = (row: OrderRow): IOrder => ({
 
 export class OrderRepository {
   /**
-   * Sequential per-calendar-year tax invoice number, e.g. "INV-2026-000123".
+   * Sequential per-calendar-year bill number, e.g. "INV-2026-000123" (tax invoice) or
+   * "EST-2026-000004" (estimate, no GST): each series counts on its own.
    *
    * Derived from the highest sequence already issued this year rather than a
    * row count, so a deleted or cancelled order cannot cause a number to be
@@ -164,22 +183,22 @@ export class OrderRepository {
    * would let two simultaneous checkouts pick the same number and collide on
    * the unique index.
    */
-  private async generateInvoiceNumber(client: PoolClient): Promise<string> {
+  private async generateInvoiceNumber(client: PoolClient, prefix: 'INV' | 'EST' = 'INV'): Promise<string> {
     const year = new Date().getFullYear();
 
-    await client.query('SELECT pg_advisory_xact_lock($1, $2)', [1, year]);
+    await client.query('SELECT pg_advisory_xact_lock($1, $2)', [prefix === 'INV' ? 1 : 2, year]);
 
     const result = await client.query<{ next: number }>(
       `SELECT COALESCE(
-                MAX(NULLIF(substring(invoice_number FROM '^INV-\\d{4}-(\\d+)$'), '')::int),
+                MAX(NULLIF(substring(invoice_number FROM '^[A-Z]{3}-\\d{4}-(\\d+)$'), '')::int),
                 0
               ) + 1 AS next
        FROM orders
        WHERE invoice_number LIKE $1`,
-      [`INV-${year}-%`],
+      [`${prefix}-${year}-%`],
     );
 
-    return `INV-${year}-${String(result.rows[0].next).padStart(6, '0')}`;
+    return `${prefix}-${year}-${String(result.rows[0].next).padStart(6, '0')}`;
   }
 
   public async create(data: any): Promise<IOrder> {
@@ -189,6 +208,8 @@ export class OrderRepository {
     // Only an in-store sale may have no customer account (walk-in customer).
     if (!userId && (channel !== 'OFFLINE' || data.user)) throw new Error(`Invalid user id: ${data.user}`);
     const status = data.status || 'Pending';
+    const billType = data.billType === 'ESTIMATE' ? 'ESTIMATE' : 'INVOICE';
+    const buyer = data.buyer && data.buyer.type ? data.buyer : null;
 
     const items = (data.items || []).map((item: any) => {
       const rawId = item?.product?._id ?? item?.product?.id ?? item?.productId ?? item?.product;
@@ -212,7 +233,7 @@ export class OrderRepository {
     // The order header, its line items and the invoice number are written as
     // one unit — a partial order would be unrecoverable financial state (spec §26).
     const orderId = await withTransaction(async (client) => {
-      const invoiceNumber = await this.generateInvoiceNumber(client);
+      const invoiceNumber = await this.generateInvoiceNumber(client, billType === 'ESTIMATE' ? 'EST' : 'INV');
 
       const inserted = await client.query<{ id: string }>(
         `INSERT INTO orders (
@@ -222,10 +243,13 @@ export class OrderRepository {
            grand_total, total_amount, tax,
            shipping_name, shipping_phone, shipping_line1, shipping_line2,
            shipping_city, shipping_state, shipping_pincode, shipping_country,
-           channel, sold_by, sale_location, source, delivered_at
+           channel, sold_by, sale_location, source,
+           bill_type, buyer_type, buyer_pan, buyer_gstin, buyer_company, wallet_amount,
+           delivered_at
          )
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,
                  $19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,
+                 $31,$32,$33,$34,$35,$36,
                  -- $3 is cast: bare, Postgres deduces varchar (column) AND text (comparison) and refuses every insert.
                  CASE WHEN $3::varchar = 'Delivered' THEN NOW() END)
          RETURNING id`,
@@ -264,10 +288,21 @@ export class OrderRepository {
           data.saleLocation ? String(data.saleLocation).trim().slice(0, 200) : null,
           // Where an online order was placed (WEB/APP), for the admin activity report.
           channel === 'OFFLINE' ? 'STORE' : data.source === 'APP' ? 'APP' : 'WEB',
+          billType,
+          buyer ? (buyer.type === 'COMPANY' ? 'COMPANY' : 'INDIVIDUAL') : null,
+          buyer?.pan || null,
+          buyer?.gstin || null,
+          buyer?.company ? String(buyer.company).slice(0, 200) : null,
+          Number(data.walletAmount || 0),
         ],
       );
 
       const id = String(inserted.rows[0].id);
+
+      const walletAmount = Number(data.walletAmount || 0);
+      if (walletAmount > 0 && userId) {
+        await debitWalletInTx(client, userId, walletAmount, id, `Spent on order ${invoiceNumber}`);
+      }
 
       for (const item of items) {
         // eslint-disable-next-line no-await-in-loop
