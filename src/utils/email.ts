@@ -24,6 +24,12 @@ export interface SendEmailInput {
   attachments?: EmailAttachment[];
 }
 
+/** Owner (2026-12-23): customers the shop adds without an email get `<mobile>@no-email.invalid`
+ * (the column is NOT NULL and unique); `.invalid` never delivers, and sendEmail skips it. */
+export const NO_EMAIL_DOMAIN = 'no-email.invalid';
+export const isPlaceholderEmail = (email?: string | null): boolean =>
+  String(email ?? '').toLowerCase().endsWith(`@${NO_EMAIL_DOMAIN}`);
+
 interface BrevoSendResult {
   messageId?: string;
 }
@@ -69,6 +75,11 @@ const transporter = nodemailer.createTransport({
 });
 
 export async function sendEmail(input: SendEmailInput): Promise<BrevoSendResult> {
+  if (Array.isArray(input.to) && input.to.length > 0) {
+    const to = input.to.filter((a) => !isPlaceholderEmail(a.email));
+    if (to.length === 0) return {};
+    input = { ...input, to };
+  }
   validateInput(input);
 
   const senderEmail = input.sender?.email ?? config.brevoSenderEmail;

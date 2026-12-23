@@ -3,15 +3,17 @@ import { protect, admin, adminOrStaff, AuthRequest } from '../middlewares/auth.m
 import { PurchaseService } from '../services/purchase.service';
 import { walletService } from '../services/wallet.service';
 import { SavingsService } from '../services/savings.service';
+import { UserService } from '../services/user.service';
 
 /**
  * Admin-only: purchase bills and suppliers, wallet balances and the reward settings.
- * Admin or staff: enrolling an existing customer in a savings scheme.
+ * Admin or staff: adding a customer, and enrolling an existing customer in a savings scheme.
  * Mounted at /admin ahead of admin.routes.ts (each route carries its own guards).
  */
 const router = Router();
 const purchases = new PurchaseService();
 const savings = new SavingsService();
+const users = new UserService();
 
 type Handler = (req: AuthRequest) => Promise<unknown>;
 const handle = (fn: Handler, status = 200) => async (req: AuthRequest, res: Response, next: NextFunction) => {
@@ -181,5 +183,26 @@ router.post('/users/:id/wallet/adjust', protect, admin, handle((req) =>
  */
 router.post('/users/:id/savings/enroll', protect, adminOrStaff, handle((req) =>
   savings.enrollForCustomer(String(req.params.id), req.body ?? {}), 201));
+
+/**
+ * @swagger
+ * /admin/customers:
+ *   post:
+ *     tags: [Admin - Customers]
+ *     summary: Add a customer at the shop; they sign in with a code sent to their mobile (admin or staff)
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [name, phone]
+ *             properties:
+ *               name: { type: string }
+ *               phone: { type: string, description: 10-digit Indian mobile }
+ *               email: { type: string, description: Optional }
+ *     responses: { 201: { description: The new customer }, 409: { description: Mobile or email already registered } }
+ */
+router.post('/customers', protect, adminOrStaff, handle((req) => users.addCustomerByShop(req.body ?? {}), 201));
 
 export default router;

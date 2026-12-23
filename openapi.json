@@ -6008,6 +6008,49 @@
         }
       }
     },
+    "/admin/customers": {
+      "post": {
+        "tags": [
+          "Admin - Customers"
+        ],
+        "summary": "Add a customer at the shop; they sign in with a code sent to their mobile (admin or staff)",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "name",
+                  "phone"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "phone": {
+                    "type": "string",
+                    "description": "10-digit Indian mobile"
+                  },
+                  "email": {
+                    "type": "string",
+                    "description": "Optional"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The new customer"
+          },
+          "409": {
+            "description": "Mobile or email already registered"
+          }
+        }
+      }
+    },
     "/auth/signup": {
       "post": {
         "summary": "Create a new user account",

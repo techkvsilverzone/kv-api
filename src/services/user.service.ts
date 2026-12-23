@@ -8,6 +8,8 @@ import { toUserResponse, toAddressResponse, userIdFromReferralCode } from '../ut
 import { toIndianMobile, isIndianMobile } from '../utils/phone';
 import bcrypt from 'bcryptjs';
 import { walletService } from './wallet.service';
+import { NO_EMAIL_DOMAIN } from '../utils/email';
+import crypto from 'crypto';
 
 export class UserService {
   private userRepository: UserRepository;
@@ -136,6 +138,37 @@ export class UserService {
   }
 
   /** Staff editing a customer from the admin panel: contact details only, never another staff/admin. */
+  /**
+   * Owner (2026-12-23): admin/staff add a customer at the shop. Mobile is required and must be
+   * new; email is optional. There is no password: the customer signs in with a code sent to the mobile.
+   */
+  public async addCustomerByShop(data: any) {
+    const name = String(data?.name ?? '').trim().replace(/\s+/g, ' ');
+    if (name.length < 2) throw new AppError('Enter the customer\'s name', 400);
+    const phone = toIndianMobile(data?.phone);
+    if (!isIndianMobile(phone)) throw new AppError('Enter a valid 10-digit Indian mobile number', 400);
+    if (await this.userRepository.findByPhone(phone)) {
+      throw new AppError('A customer with this mobile number already exists', 409);
+    }
+    const typedEmail = String(data?.email ?? '').trim().toLowerCase();
+    if (typedEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(typedEmail)) {
+      throw new AppError('Enter a valid email address, or leave it empty', 400);
+    }
+    if (typedEmail && (await this.userRepository.findByEmail(typedEmail))) {
+      throw new AppError('A customer with this email already exists', 409);
+    }
+
+    const user = await this.userRepository.create({
+      name,
+      email: typedEmail || `${phone}@${NO_EMAIL_DOMAIN}`,
+      // Nobody knows this password; the customer signs in with a mobile code (or resets it by email).
+      password: crypto.randomBytes(24).toString('hex'),
+      phone,
+    });
+    await walletService.grantJoiningBonus(user);
+    return toUserResponse(user);
+  }
+
   public async staffUpdateCustomer(userId: string, data: any) {
     const target = await this.userRepository.findById(userId);
     if (!target) throw new AppError('User not found', 404);
