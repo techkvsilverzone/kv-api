@@ -83,7 +83,7 @@ export class DeliveryService {
       return { pincode, available: true, verified: false, estimatedDays: ESTIMATED_DAYS };
     }
 
-    const zone = resolveDeliveryZone({ city: location.district, state: location.state });
+    const zone = resolveDeliveryZone({ pincode, city: location.district, state: location.state });
     const config = await this.deliveryConfigRepository.getConfig();
     return {
       pincode,

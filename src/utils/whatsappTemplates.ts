@@ -242,7 +242,7 @@ export const renderBody = (t: WhatsAppTemplate, params: string[]): string =>
   `${t.body.replace(/\{\{(\d+)\}\}/g, (_m, n) => params[Number(n) - 1] ?? '')}\n\n${TEMPLATE_FOOTER}`;
 
 /** The create-template payload for POST /{waba-id}/message_templates. */
-export const toMetaTemplate = (t: WhatsAppTemplate): Record<string, unknown> => {
+export const toMetaTemplate = (t: WhatsAppTemplate, headerHandle?: string): Record<string, unknown> => {
   if (t.category === 'AUTHENTICATION') {
     return {
       name: t.name,
@@ -256,9 +256,11 @@ export const toMetaTemplate = (t: WhatsAppTemplate): Record<string, unknown> => 
     };
   }
   const components: Record<string, unknown>[] = [];
-  // A media header also needs example.header_handle from Meta's resumable upload; the script
-  // leaves those to WhatsApp Manager (see docs/whatsapp-templates.md).
-  if (t.header === 'DOCUMENT') components.push({ type: 'HEADER', format: 'DOCUMENT' });
+  // A media header needs example.header_handle: a sample file from Meta's resumable upload
+  // (the templates script uploads one and passes its handle).
+  if (t.header === 'DOCUMENT') {
+    components.push({ type: 'HEADER', format: 'DOCUMENT', ...(headerHandle ? { example: { header_handle: [headerHandle] } } : {}) });
+  }
   components.push({ type: 'BODY', text: t.body, example: { body_text: [t.examples] } });
   components.push({ type: 'FOOTER', text: TEMPLATE_FOOTER });
   if (t.button) {

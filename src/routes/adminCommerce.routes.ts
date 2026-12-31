@@ -144,21 +144,33 @@ router.put('/rewards-config', protect, admin, handle((req) => walletService.save
  *     summary: A customer's wallet balance and history (admin)
  *     parameters: [{ in: path, name: id, required: true, schema: { type: string } }]
  *     responses: { 200: { description: '{ balance, transactions }' } }
- * /admin/users/{id}/wallet/adjust:
+ * /admin/users/{id}/wallet/adjust/request-otp:
  *   post:
  *     tags: [Admin - Wallet]
- *     summary: Add to or take from a customer's wallet, with a reason (admin)
+ *     summary: Send the approval code for this wallet change to the owners' WhatsApp (admin)
  *     parameters: [{ in: path, name: id, required: true, schema: { type: string } }]
  *     requestBody:
  *       content:
  *         application/json:
  *           schema: { type: object, required: [amount, note], properties: { amount: { type: number }, note: { type: string } } }
+ *     responses: { 200: { description: '{ message }' } }
+ * /admin/users/{id}/wallet/adjust:
+ *   post:
+ *     tags: [Admin - Wallet]
+ *     summary: Add to or take from a customer's wallet, with a reason and the owners' approval code (admin)
+ *     parameters: [{ in: path, name: id, required: true, schema: { type: string } }]
+ *     requestBody:
+ *       content:
+ *         application/json:
+ *           schema: { type: object, required: [amount, note], properties: { amount: { type: number }, note: { type: string }, otp: { type: string } } }
  *     responses: { 200: { description: '{ balance, transactions }' } }
  */
 router.get('/wallets', protect, admin, handle(() => walletService.getBalances()));
 router.get('/users/:id/wallet', protect, admin, handle((req) => walletService.getWallet(String(req.params.id))));
+router.post('/users/:id/wallet/adjust/request-otp', protect, admin, handle((req) =>
+  walletService.requestAdjustOtp(String(req.params.id), Number(req.body?.amount), String(req.body?.note ?? ''))));
 router.post('/users/:id/wallet/adjust', protect, admin, handle((req) =>
-  walletService.adjust(String(req.params.id), Number(req.body?.amount), String(req.body?.note ?? ''), String(req.user!._id))));
+  walletService.adjust(String(req.params.id), Number(req.body?.amount), String(req.body?.note ?? ''), String(req.user!._id), req.body?.otp)));
 
 /**
  * @swagger
@@ -204,5 +216,37 @@ router.post('/users/:id/savings/enroll', protect, adminOrStaff, handle((req) =>
  *     responses: { 201: { description: The new customer }, 409: { description: Mobile or email already registered } }
  */
 router.post('/customers', protect, adminOrStaff, handle((req) => users.addCustomerByShop(req.body ?? {}), 201));
+
+/**
+ * @swagger
+ * /admin/users/{id}/addresses:
+ *   post:
+ *     tags: [Admin - Customers]
+ *     summary: Add an address for a customer; isDefault makes it the primary address (admin or staff)
+ *     parameters: [{ in: path, name: id, required: true, schema: { type: string } }]
+ *     responses: { 201: { description: The saved address } }
+ * /admin/users/{id}/addresses/{addressId}:
+ *   put:
+ *     tags: [Admin - Customers]
+ *     summary: Edit a customer's address, or make it primary with { isDefault true } (admin or staff)
+ *     parameters:
+ *       - { in: path, name: id, required: true, schema: { type: string } }
+ *       - { in: path, name: addressId, required: true, schema: { type: string } }
+ *     responses: { 200: { description: The saved address } }
+ *   delete:
+ *     tags: [Admin - Customers]
+ *     summary: Delete a customer's address (admin or staff)
+ *     parameters:
+ *       - { in: path, name: id, required: true, schema: { type: string } }
+ *       - { in: path, name: addressId, required: true, schema: { type: string } }
+ *     responses: { 200: { description: '{ status }' } }
+ */
+router.post('/users/:id/addresses', protect, adminOrStaff, handle((req) => users.shopSaveAddress(String(req.params.id), req.body ?? {}), 201));
+router.put('/users/:id/addresses/:addressId', protect, adminOrStaff, handle((req) =>
+  users.shopSaveAddress(String(req.params.id), req.body ?? {}, String(req.params.addressId))));
+router.delete('/users/:id/addresses/:addressId', protect, adminOrStaff, handle(async (req) => {
+  await users.shopDeleteAddress(String(req.params.id), String(req.params.addressId));
+  return { status: 'success' };
+}));
 
 export default router;

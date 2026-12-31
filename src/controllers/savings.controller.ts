@@ -85,7 +85,7 @@ export class SavingsController {
         amount,
         materialRate,
         req.user!._id.toString(),
-        { method: req.body.method, reference: req.body.reference },
+        { method: req.body.method, reference: req.body.reference, paidAt: req.body.paidAt },
       );
       res.status(200).json(scheme);
     } catch (error) {
@@ -117,12 +117,13 @@ export class SavingsController {
     }
   };
 
-  public adminUpdatePaymentRow = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  public adminUpdatePaymentRow = async (req: AuthRequest, res: Response, next: NextFunction): Promise<void> => {
     try {
       const scheme = await this.savingsService.adminUpdatePaymentRow(
         req.params.id as string,
         Number(req.params.index),
         req.body,
+        req.user?._id.toString(),
       );
       res.status(200).json(scheme);
     } catch (error) {

@@ -66,6 +66,11 @@ export const config = {
   whatsappBusinessAccountId: process.env.WHATSAPP_BUSINESS_ACCOUNT_ID || '',
   whatsappApiVersion: process.env.WHATSAPP_API_VERSION || 'v21.0',
   rateAlertRecipient: process.env.RATE_ALERT_RECIPIENT || '+918825649680',
+  // Owner (2026-12-31): the code that approves a wallet add/take goes to both owner numbers.
+  walletOtpRecipients: (process.env.WALLET_OTP_RECIPIENTS || '+918825649680,+919092224666')
+    .split(',')
+    .map((p) => p.trim())
+    .filter(Boolean),
   // OTP login: email delivery (via Brevo, above) always works. WhatsApp delivery
   // additionally requires an approved Meta "Authentication" template outside the
   // 24h customer-care window — flip this on once that approval lands; until then

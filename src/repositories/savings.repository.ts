@@ -29,6 +29,7 @@ type PaymentRowPatch = Partial<
     | 'devidentAmount'
     | 'devidentMaterialRate'
     | 'devidentMaterialWeight'
+    | 'updatedBy'
   >
 >;
 
@@ -80,6 +81,11 @@ const PAYMENTS_JSON = `
           'razorpayOrderId', sp.razorpay_order_id,
           'razorpayPaymentId', sp.razorpay_payment_id,
           'recordedBy', sp.recorded_by::text,
+          'recordedByName', (SELECT u.name FROM users u WHERE u.id = sp.recorded_by),
+          'recordedAt', sp.created_at,
+          'updatedBy', sp.updated_by::text,
+          'updatedByName', (SELECT u.name FROM users u WHERE u.id = sp.updated_by),
+          'updatedAt', sp.updated_at,
           'reference', sp.reference,
           'dueMonthKey', sp.due_month_key
         )
@@ -159,6 +165,11 @@ const mapPayment = (raw: Record<string, any>): ISavingsPayment => ({
   razorpayOrderId: raw.razorpayOrderId ?? null,
   razorpayPaymentId: raw.razorpayPaymentId ?? null,
   recordedBy: raw.recordedBy ?? null,
+  recordedByName: raw.recordedByName ?? null,
+  recordedAt: toDate(raw.recordedAt),
+  updatedBy: raw.updatedBy ?? null,
+  updatedByName: raw.updatedByName ?? null,
+  updatedAt: toDate(raw.updatedAt),
   dueMonthKey: raw.dueMonthKey ?? null,
 });
 
@@ -454,6 +465,8 @@ export class SavingsRepository {
       razorpayOrderId?: string;
       razorpayPaymentId?: string;
       recordedBy?: string;
+      /** When the money was actually received; defaults to now (owner 2026-12-31: backdated shop entries). */
+      paidAt?: Date;
       dueMonthKey: string | null;
     },
     assignPassbook = false,
@@ -474,7 +487,7 @@ export class SavingsRepository {
            (savings_account_id, month, amount, paid_at, material_rate, material_weight,
             devident_amount, devident_material_rate, devident_material_weight,
             method, razorpay_order_id, razorpay_payment_id, recorded_by, due_month_key, reference)
-         VALUES ($1,$2,$3,NOW(),$4,$5,$11,$12,$13,$6,$7,$8,$9,$10,$14)`,
+         VALUES ($1,$2,$3,COALESCE($15::timestamptz, NOW()),$4,$5,$11,$12,$13,$6,$7,$8,$9,$10,$14)`,
         [
           id,
           row.month,
@@ -490,6 +503,7 @@ export class SavingsRepository {
           row.devidentMaterialRate ?? 0,
           row.devidentMaterialWeight ?? 0,
           row.reference ? String(row.reference).trim().slice(0, 100) : null,
+          row.paidAt ?? null,
         ],
       );
 
@@ -597,6 +611,7 @@ export class SavingsRepository {
         devident_amount: patch.devidentAmount,
         devident_material_rate: patch.devidentMaterialRate,
         devident_material_weight: patch.devidentMaterialWeight,
+        updated_by: patch.updatedBy === undefined ? undefined : toBigIntParam(patch.updatedBy),
       };
 
       const assignments: string[] = [];

@@ -192,7 +192,7 @@ export class UserController {
       const id = req.params.id as string;
       // Staff may correct a customer's details; roles, status and staff/admin accounts stay admin-only.
       const user = req.user?.isAdmin
-        ? await this.userService.updateProfile(id, req.body)
+        ? await this.userService.adminUpdateUser(id, req.body)
         : await this.userService.staffUpdateCustomer(id, req.body);
       res.status(200).json(user);
     } catch (error) {

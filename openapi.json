@@ -5912,12 +5912,12 @@
         }
       }
     },
-    "/admin/users/{id}/wallet/adjust": {
+    "/admin/users/{id}/wallet/adjust/request-otp": {
       "post": {
         "tags": [
           "Admin - Wallet"
         ],
-        "summary": "Add to or take from a customer's wallet, with a reason (admin)",
+        "summary": "Send the approval code for this wallet change to the owners' WhatsApp (admin)",
         "parameters": [
           {
             "in": "path",
@@ -5942,6 +5942,53 @@
                     "type": "number"
                   },
                   "note": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "{ message }"
+          }
+        }
+      }
+    },
+    "/admin/users/{id}/wallet/adjust": {
+      "post": {
+        "tags": [
+          "Admin - Wallet"
+        ],
+        "summary": "Add to or take from a customer's wallet, with a reason and the owners' approval code (admin)",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "amount",
+                  "note"
+                ],
+                "properties": {
+                  "amount": {
+                    "type": "number"
+                  },
+                  "note": {
+                    "type": "string"
+                  },
+                  "otp": {
                     "type": "string"
                   }
                 }
@@ -6047,6 +6094,89 @@
           },
           "409": {
             "description": "Mobile or email already registered"
+          }
+        }
+      }
+    },
+    "/admin/users/{id}/addresses": {
+      "post": {
+        "tags": [
+          "Admin - Customers"
+        ],
+        "summary": "Add an address for a customer; isDefault makes it the primary address (admin or staff)",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "The saved address"
+          }
+        }
+      }
+    },
+    "/admin/users/{id}/addresses/{addressId}": {
+      "put": {
+        "tags": [
+          "Admin - Customers"
+        ],
+        "summary": "Edit a customer's address, or make it primary with { isDefault true } (admin or staff)",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "addressId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The saved address"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Admin - Customers"
+        ],
+        "summary": "Delete a customer's address (admin or staff)",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "addressId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "{ status }"
           }
         }
       }

@@ -118,6 +118,18 @@ export class UserService {
   }
 
   public async updateProfile(userId: string, data: any) {
+    if (data?.maritalStatus !== undefined) {
+      const status = String(data.maritalStatus ?? '').toUpperCase();
+      if (status && status !== 'SINGLE' && status !== 'MARRIED') {
+        throw new AppError('Marital status must be Single or Married', 400);
+      }
+      data.maritalStatus = status || null;
+      // A single customer has no wedding anniversary to wish.
+      if (status === 'SINGLE') data.anniversaryDate = null;
+    }
+    for (const key of ['dateOfBirth', 'anniversaryDate']) {
+      if (data?.[key] === '') data[key] = null;
+    }
     if (data?.phone) {
       data.phone = toIndianMobile(data.phone);
       if (!isIndianMobile(data.phone)) {
@@ -137,7 +149,6 @@ export class UserService {
     return toUserResponse(user);
   }
 
-  /** Staff editing a customer from the admin panel: contact details only, never another staff/admin. */
   /**
    * Owner (2026-12-23): admin/staff add a customer at the shop. Mobile is required and must be
    * new; email is optional. There is no password: the customer signs in with a code sent to the mobile.
@@ -166,16 +177,39 @@ export class UserService {
       phone,
     });
     await walletService.grantJoiningBonus(user);
+    const extras: Record<string, unknown> = {};
+    for (const key of ['dateOfBirth', 'maritalStatus', 'anniversaryDate']) {
+      if (data?.[key]) extras[key] = data[key];
+    }
+    if (Object.keys(extras).length) return this.updateProfile(user._id.toString(), extras);
     return toUserResponse(user);
   }
 
+  /**
+   * Owner (2026-12-31): admin accounts are never edited from the admin panel, not even by another
+   * admin. Their owner changes their own details on their Profile page.
+   */
+  public async adminUpdateUser(userId: string, data: any) {
+    await this.requireNotAdminAccount(userId);
+    return this.updateProfile(userId, data);
+  }
+
+  private async requireNotAdminAccount(userId: string) {
+    const target = await this.userRepository.findById(userId);
+    if (!target) throw new AppError('User not found', 404);
+    if (target.isAdmin || target.role === 'admin') {
+      throw new AppError('Admin accounts cannot be changed from the admin panel', 403);
+    }
+  }
+
+  /** Staff editing a customer from the admin panel: contact details only, never another staff/admin. */
   public async staffUpdateCustomer(userId: string, data: any) {
     const target = await this.userRepository.findById(userId);
     if (!target) throw new AppError('User not found', 404);
     if (target.isAdmin || target.role === 'staff') {
       throw new AppError('Only an admin can edit staff or admin accounts', 403);
     }
-    const STAFF_EDITABLE = ['name', 'email', 'phone', 'dateOfBirth', 'anniversaryDate', 'referredByPhone'] as const;
+    const STAFF_EDITABLE = ['name', 'email', 'phone', 'dateOfBirth', 'anniversaryDate', 'maritalStatus', 'referredByPhone'] as const;
     const changes: Record<string, unknown> = {};
     for (const key of STAFF_EDITABLE) {
       if (data?.[key] !== undefined) changes[key] = data[key];
@@ -189,7 +223,7 @@ export class UserService {
    * through. A changed number must be verified again.
    */
   public async updateOwnProfile(userId: string, data: any) {
-    const SELF_EDITABLE = ['name', 'email', 'phone', 'dateOfBirth', 'anniversaryDate'] as const;
+    const SELF_EDITABLE = ['name', 'email', 'phone', 'dateOfBirth', 'anniversaryDate', 'maritalStatus'] as const;
     const changes: Record<string, unknown> = {};
     for (const key of SELF_EDITABLE) {
       if (data?.[key] !== undefined) changes[key] = data[key];
@@ -217,6 +251,7 @@ export class UserService {
    * findByEmail/findAll already filter on isActive so the account effectively
    * disappears (can no longer log in or appear in customer lists). */
   public async deleteUser(userId: string) {
+    await this.requireNotAdminAccount(userId);
     const user = await this.userRepository.update(userId, { isActive: false });
     if (!user) throw new AppError('User not found', 404);
     return toUserResponse(user);
@@ -279,6 +314,28 @@ export class UserService {
     if (!deleted) throw new AppError('Address not found', 404);
   }
 
+  /**
+   * Owner (2026-12-31): admin/staff manage a customer's saved addresses from the admin panel
+   * (the default one is the primary address printed on bills). Customers only, never staff/admin.
+   */
+  public async shopSaveAddress(customerId: string, data: any, addressId?: string) {
+    await this.requireCustomerAccount(customerId);
+    return addressId ? this.updateAddress(customerId, addressId, data) : this.addAddress(customerId, data);
+  }
+
+  public async shopDeleteAddress(customerId: string, addressId: string) {
+    await this.requireCustomerAccount(customerId);
+    await this.deleteAddress(customerId, addressId);
+  }
+
+  private async requireCustomerAccount(userId: string) {
+    const target = await this.userRepository.findById(userId);
+    if (!target) throw new AppError('Customer not found', 404);
+    if (target.isAdmin || target.role === 'admin' || target.role === 'staff') {
+      throw new AppError('Staff and admin accounts cannot be changed from the admin panel', 403);
+    }
+  }
+
   public async changePassword(requesterUserId: string, targetUserId: string, newPassword: string) {
     if (!newPassword || typeof newPassword !== 'string' || newPassword.trim().length < 6) {
       throw new AppError('New password must be at least 6 characters', 400);
@@ -297,6 +354,9 @@ export class UserService {
     const targetUser = await this.userRepository.findById(targetUserId);
     if (!targetUser) {
       throw new AppError('Target user not found', 404);
+    }
+    if (requester._id.toString() !== targetUserId && (targetUser.isAdmin || targetUser.role === 'admin')) {
+      throw new AppError('Admin accounts cannot be changed from the admin panel', 403);
     }
 
     await this.userRepository.update(targetUserId, { password: newPassword.trim() });

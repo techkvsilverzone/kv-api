@@ -173,6 +173,14 @@ describe('resolveDeliveryZone', () => {
     expect(resolveDeliveryZone({ city: 'Bengaluru', state: 'Karnataka' })).toBe('otherState');
   });
 
+  it('decides by pincode: every 600xxx area pays the Chennai rate, whatever city was typed (owner 2026-12-31)', () => {
+    expect(resolveDeliveryZone({ city: 'Ambattur', state: 'Tamil Nadu', pincode: '600053' })).toBe('chennai');
+    expect(resolveDeliveryZone({ city: 'Chennai', state: 'Tamil Nadu', pincode: '600053' })).toBe('chennai');
+    expect(resolveDeliveryZone({ city: 'Chennai', state: 'Tamil Nadu', pincode: '603203' })).toBe('otherDistrict');
+    expect(resolveDeliveryZone({ pincode: '641001' })).toBe('otherDistrict');
+    expect(resolveDeliveryZone({ city: 'Bengaluru', state: 'Karnataka', pincode: '560001' })).toBe('otherState');
+  });
+
   it('returns null when no address is supplied', () => {
     expect(resolveDeliveryZone(null)).toBeNull();
     expect(resolveDeliveryZone({})).toBeNull();

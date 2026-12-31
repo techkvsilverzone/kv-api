@@ -11,6 +11,7 @@ import { MetalType } from '../domain/rates';
 import { IProduct, IProductCharge } from '../domain/catalog';
 import { AppError } from '../utils/appError';
 import Logger from '../utils/logger';
+import { istDayKey } from '../utils/time';
 
 export interface UnitPriceBreakdown {
   unitPrice: number;
@@ -99,17 +100,25 @@ const resolveChargeAmount = (charge: IProductCharge | null | undefined, metalVal
 };
 
 /**
- * Resolve the delivery zone from the shipping address, mirroring the frontend
- * `resolveDeliveryZone`: Chennai city -> chennai; else Tamil Nadu -> otherDistrict;
- * everything else -> otherState. Returns null when no address is supplied.
+ * Resolve the delivery zone from the shipping address (owner 2026-12-31: the PINCODE decides, so
+ * the same area always pays the same): pincode 600xxx (all of Chennai, incl. Ambattur, Avadi,
+ * Tambaram) -> chennai; else Tamil Nadu (the state, or a 60-64 pincode when no state is given)
+ * -> otherDistrict; everything else -> otherState. Without a pincode the typed city is used.
+ * Mirrored by kv-ui `resolveDeliveryZone` and kv-mobile `DeliveryConfig.chargeFor`.
  */
 export const resolveDeliveryZone = (address?: CheckoutAddress | null): DeliveryZone | null => {
   if (!address) return null;
+  const pincode = String(address.pincode ?? '').replace(/\D/g, '');
   const city = String(address.city ?? '').trim().toLowerCase();
   const state = String(address.state ?? '').trim().toLowerCase();
-  if (!city && !state) return null;
-  if (city === 'chennai') return 'chennai';
+  if (!pincode && !city && !state) return null;
+  if (/^\d{6}$/.test(pincode)) {
+    if (pincode.startsWith('600')) return 'chennai';
+  } else if (city === 'chennai') {
+    return 'chennai';
+  }
   if (state === 'tamil nadu' || state === 'tamilnadu') return 'otherDistrict';
+  if (!state && /^6[0-4]\d{4}$/.test(pincode)) return 'otherDistrict';
   return 'otherState';
 };
 
@@ -196,6 +205,16 @@ export class PricingService {
       .filter((r) => r.ratePerGram > 0)
       .sort((a, b) => (a.date < b.date ? 1 : -1))[0];
     return latest ? latest.ratePerGram : null;
+  }
+
+  /** Owner (2026-12-31): the rate in force on a past IST day (latest rate on or before it), for backdated entries. */
+  public async getRatePerGramOn(metal: MetalType, when: Date): Promise<number | null> {
+    const day = istDayKey(when);
+    const all = await this.metalRateService.getAllRates(metal);
+    const onOrBefore = all
+      .filter((r) => r.ratePerGram > 0 && istDayKey(new Date(r.date)) <= day)
+      .sort((a, b) => (a.date < b.date ? 1 : -1))[0];
+    return onOrBefore ? onOrBefore.ratePerGram : this.getCurrentRatePerGram(metal);
   }
 
   /**

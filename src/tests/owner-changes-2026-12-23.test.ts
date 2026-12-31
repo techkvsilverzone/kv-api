@@ -43,7 +43,7 @@ describe('signed bill links', () => {
 });
 
 describe('WalletService rewards', () => {
-  const on = { referralEnabled: true, referralAmount: 100, joiningBonusEnabled: true, joiningBonusAmount: 100 };
+  const on = { referralEnabled: true, referralAmount: 100, joiningBonusEnabled: true, joiningBonusAmount: 100, birthdayAmount: 0, anniversaryAmount: 0 };
   let credit: jest.SpyInstance;
 
   beforeEach(() => {

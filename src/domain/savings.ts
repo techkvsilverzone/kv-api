@@ -46,6 +46,12 @@ export interface ISavingsPayment {
   razorpayPaymentId?: string | null;
   /** Admin/staff user who entered a CASH row. Unset for ONLINE rows and the auto-credited bonus row. */
   recordedBy?: string | null;
+  /** Admin ledger audit (owner 2026-12-31): who entered / last edited the row, and when. Never sent to customers. */
+  recordedByName?: string | null;
+  recordedAt?: Date | null;
+  updatedBy?: string | null;
+  updatedByName?: string | null;
+  updatedAt?: Date | null;
   /**
    * IST 'YYYY-MM' this collection was actually MADE in — enforces "one
    * installment per calendar month" (card rule 3). Unset on the bonus row.

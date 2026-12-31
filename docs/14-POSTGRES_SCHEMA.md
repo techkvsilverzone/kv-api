@@ -245,6 +245,8 @@
   referral_amount  numeric(14,2) NOT NULL DEFAULT 100
   joining_bonus_enabled  boolean NOT NULL DEFAULT false
   joining_bonus_amount  numeric(14,2) NOT NULL DEFAULT 100
+  birthday_amount  numeric(14,2) NOT NULL DEFAULT 0
+  anniversary_amount  numeric(14,2) NOT NULL DEFAULT 0
   updated_at  timestamp with time zone NOT NULL DEFAULT now()
 
 ### suppliers  (added 2026-12-23)
@@ -492,6 +494,7 @@
   razorpay_order_id  character varying(200)
   razorpay_payment_id  character varying(200)
   recorded_by  bigint
+  updated_by  bigint
   due_month_key  character varying(7)
   created_at  timestamp with time zone NOT NULL DEFAULT now()
   updated_at  timestamp with time zone NOT NULL DEFAULT now()
@@ -610,6 +613,7 @@
   is_stall_registration  boolean NOT NULL DEFAULT false
   date_of_birth  date
   anniversary_date  date
+  marital_status  varchar(20)
   created_at  timestamp with time zone NOT NULL DEFAULT now()
   updated_at  timestamp with time zone NOT NULL DEFAULT now()
   phone_verified  boolean NOT NULL DEFAULT false

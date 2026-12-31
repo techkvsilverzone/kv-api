@@ -3,12 +3,12 @@ import { SchemePlanRepository } from '../repositories/schemePlan.repository';
 import { UserRepository } from '../repositories/user.repository';
 import { PricingService } from './pricing.service';
 import { OtpService } from './otp.service';
-import { ISavings, ISchemePlan, SchemeType, SAVINGS_PAYMENT_METHODS, SavingsPaymentMethod } from '../domain/savings';
+import { ISavings, ISavingsPayment, ISchemePlan, SchemeType, SAVINGS_PAYMENT_METHODS, SavingsPaymentMethod } from '../domain/savings';
 import { walletService } from './wallet.service';
 import { sendSavingsPaymentSuccess, sendDiwaliSchemeCompleted, sendDiwaliRedemptionReady, notifyAdmin } from '../utils/whatsapp';
 import { createRazorpayOrder, fetchRazorpayOrder, verifyRazorpaySignature } from '../utils/razorpay';
 import { AppError } from '../utils/appError';
-import { addMonths, istMonthKey } from '../utils/time';
+import { addMonths, istDayKey, istMonthKey } from '../utils/time';
 import { flexibleInterestPercent } from '../utils/flexibleInterest';
 import Logger from '../utils/logger';
 import { notifySavingsPayment } from './customerNotifications';
@@ -66,6 +66,14 @@ export class SavingsService {
 
   private withMaturityDate(scheme: ISavings) {
     return { ...scheme, maturityDate: this.getMaturityDate(scheme) };
+  }
+
+  /** Owner (2026-12-31): who entered or edited a ledger row is for the admin ledger only, never the customer's passbook. */
+  private forCustomer<T extends { payments: ISavingsPayment[] }>(scheme: T): T {
+    return {
+      ...scheme,
+      payments: scheme.payments.map(({ recordedBy, recordedByName, recordedAt, updatedBy, updatedByName, updatedAt, ...p }) => p),
+    };
   }
 
   /** Enrollment alone creates a scheme record but no passbook — that's issued on first payment. */
@@ -176,7 +184,7 @@ export class SavingsService {
 
   public async getMySchemes(userId: string) {
     const schemes = await this.savingsRepository.findByUserId(userId);
-    return schemes.map((s) => this.withMaturityDate(s));
+    return schemes.map((s) => this.forCustomer(this.withMaturityDate(s)));
   }
 
   /**
@@ -202,8 +210,11 @@ export class SavingsService {
       razorpayOrderId?: string;
       razorpayPaymentId?: string;
       recordedBy?: string;
+      /** When the money was received (backdated shop entry); defaults to now. */
+      paidAt?: Date;
     },
   ): Promise<ISavings> {
+    const paidAt = opts.paidAt ?? new Date();
     const scheme = await this.savingsRepository.findById(schemeId);
     if (!scheme) throw new AppError('Savings scheme not found', 404);
 
@@ -219,7 +230,7 @@ export class SavingsService {
     // scheme — cap on the window instead. FIXED plans keep the original count-based cap.
     const realPaymentsSoFar = scheme.payments.filter((p) => p.amount > 0).length;
     if (isFlexible) {
-      if (new Date() > addMonths(scheme.startDate, scheme.duration)) {
+      if (paidAt > addMonths(scheme.startDate, scheme.duration)) {
         throw new AppError('This scheme\'s payment window has closed', 400);
       }
     } else if (realPaymentsSoFar >= scheme.duration) {
@@ -233,7 +244,7 @@ export class SavingsService {
     // calendar month the collection is being made in (IST), not a scheduled slot, so a late
     // catch-up payment still only occupies the month it's actually paid in. Item 4: FLEXIBLE
     // plans are explicitly "pay anytime, any number of times" — this restriction doesn't apply.
-    const collectionMonthKey = istMonthKey(new Date());
+    const collectionMonthKey = istMonthKey(paidAt);
     if (!isFlexible && scheme.payments.some((p) => p.amount > 0 && p.dueMonthKey === collectionMonthKey)) {
       throw new AppError('An installment for this month has already been recorded', 400);
     }
@@ -245,7 +256,7 @@ export class SavingsService {
     const metal = scheme.metal;
     let rate = 0;
     if (metal) {
-      const resolved = opts.materialRateOverride ?? (await this.pricingService.getCurrentRatePerGram(metal));
+      const resolved = opts.materialRateOverride ?? (opts.paidAt ? await this.pricingService.getRatePerGramOn(metal, paidAt) : await this.pricingService.getCurrentRatePerGram(metal));
       if (!resolved || resolved <= 0) {
         throw new AppError(
           `No ${metal.toLowerCase()} rate is available to record this collection — set one first`,
@@ -260,7 +271,7 @@ export class SavingsService {
     const month = scheme.payments.length + 1;
     const materialWeight = metal ? round3(amount / rate) : 0;
     // FLEXIBLE plans earn the month's % of the amount paid as a bonus, paid on completion.
-    const interestPercent = isFlexible ? flexibleInterestPercent(scheme.startDate, new Date(), plan?.monthlyInterestPercents) : 0;
+    const interestPercent = isFlexible ? flexibleInterestPercent(scheme.startDate, paidAt, plan?.monthlyInterestPercents) : 0;
     const devidentAmount = round2((amount * interestPercent) / 100);
     const isFirstPayment = scheme.payments.length === 0 && !scheme.passbookNumber;
 
@@ -281,6 +292,7 @@ export class SavingsService {
         razorpayOrderId: opts.razorpayOrderId,
         razorpayPaymentId: opts.razorpayPaymentId,
         recordedBy: opts.recordedBy,
+        paidAt: opts.paidAt,
         // FLEXIBLE plans may pay several times a month; uq_savings_real_installment_month
         // (one real payment per account per month) skips rows with a null key.
         dueMonthKey: isFlexible ? null : collectionMonthKey,
@@ -441,7 +453,7 @@ export class SavingsService {
     });
     const payments = await this.savingsRepository.getPayments(schemeId);
     await this.notifyPaymentSuccess(userId, updated, payAmount);
-    return { ...updated, payments };
+    return this.forCustomer({ ...updated, payments });
   }
 
   /**
@@ -455,7 +467,7 @@ export class SavingsService {
     amount: number,
     materialRateOverride: number | undefined,
     recordedBy: string,
-    payment: { method?: string; reference?: string | null } = {},
+    payment: { method?: string; reference?: string | null; paidAt?: string | Date | null } = {},
   ) {
     const method = String(payment.method || 'CASH').toUpperCase() as SavingsPaymentMethod;
     if (method === 'ONLINE' || !SAVINGS_PAYMENT_METHODS.includes(method)) {
@@ -466,6 +478,7 @@ export class SavingsService {
       method,
       reference: payment.reference,
       recordedBy,
+      paidAt: await this.backdatedPaidAt(schemeId, payment.paidAt),
     });
     const payments = await this.savingsRepository.getPayments(schemeId);
     await this.notifyPaymentSuccess(updated.userId.toString(), updated, amount);
@@ -719,7 +732,26 @@ export class SavingsService {
    * `devidentAmount`/`devidentMaterialRate`) re-derives the corresponding weight so the row
    * stays internally consistent — Total/Cumulative are computed at read time from these.
    */
-  public async adminUpdatePaymentRow(schemeId: string, index: number, data: any) {
+  /**
+   * Owner (2026-12-31): a shop payment may be entered later than it was received. A date-only
+   * 'YYYY-MM-DD' means noon IST that day. Not in the future, not before the scheme started.
+   * Today (or no date) means now.
+   */
+  private async backdatedPaidAt(schemeId: string, value: string | Date | null | undefined): Promise<Date | undefined> {
+    if (value === undefined || value === null || value === '') return undefined;
+    const text = String(value);
+    const paidAt = /^\d{4}-\d{2}-\d{2}$/.test(text) ? new Date(`${text}T12:00:00+05:30`) : new Date(text);
+    if (Number.isNaN(paidAt.getTime())) throw new AppError('Payment date is invalid', 400);
+    if (istDayKey(paidAt) === istDayKey(new Date())) return undefined;
+    if (paidAt > new Date()) throw new AppError('Payment date cannot be in the future', 400);
+    const scheme = await this.savingsRepository.findById(schemeId);
+    if (scheme && istDayKey(paidAt) < istDayKey(new Date(scheme.startDate))) {
+      throw new AppError('Payment date cannot be before the scheme started', 400);
+    }
+    return paidAt;
+  }
+
+  public async adminUpdatePaymentRow(schemeId: string, index: number, data: any, updatedBy?: string) {
     const scheme = await this.savingsRepository.findById(schemeId);
     if (!scheme) throw new AppError('Savings scheme not found', 404);
     const row = scheme.payments[index];
@@ -764,6 +796,7 @@ export class SavingsService {
       throw new AppError('No valid fields provided to update', 400);
     }
 
+    if (updatedBy) patch.updatedBy = updatedBy;
     const updated = await this.savingsRepository.updatePaymentRow(schemeId, index, patch);
     if (!updated) throw new AppError('Savings scheme or ledger row not found', 404);
     return updated;
@@ -784,6 +817,6 @@ export class SavingsService {
     if (!isStaffOrAdmin && ownerId !== requesterUserId) {
       throw new AppError('Not authorized', 403);
     }
-    return this.withMaturityDate(scheme);
+    return isStaffOrAdmin ? this.withMaturityDate(scheme) : this.forCustomer(this.withMaturityDate(scheme));
   }
 }

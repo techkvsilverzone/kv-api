@@ -26,6 +26,11 @@ const PHONE_VERIFY_PURPOSE = 'phone_verify';
 // must be confirmed) on every enrollment attempt, not just once per customer.
 const ENROLL_CONFIRM_PURPOSE = 'enroll_confirm';
 const MIN_PASSWORD_LENGTH = 6;
+// Owner (2026-12-31): a wallet add/take needs a code sent to the owners' WhatsApp. The code is
+// bound to the customer and the exact amount, so it can't approve a different change.
+const WALLET_ADJUST_PURPOSE = 'wallet_adjust';
+const walletOtpKey = (customerId: string) => `wallet:${customerId}`;
+const walletOtpPurpose = (amount: number) => `${WALLET_ADJUST_PURPOSE}:${Math.round(amount * 100)}`;
 
 /** Generates a 6-digit numeric code using a CSPRNG (not Math.random). */
 function generateCode(): string {
@@ -321,6 +326,34 @@ export class OtpService {
       throw new AppError('Failed to send confirmation code. Please try again.', 500);
     }
     return { message: 'WhatsApp confirmation is not yet active, so we emailed your code instead.', channel: 'email' };
+  }
+
+  /** Sends a wallet-change approval code to every owner number; fails only if none could be reached. */
+  public async requestWalletAdjustOtp(customerId: string, amount: number): Promise<{ message: string }> {
+    const code = generateCode();
+    const codeHash = await bcrypt.hash(code, 10);
+    const expiresAt = new Date(Date.now() + config.otpExpiryMinutes * 60_000);
+    await this.otpCodeRepository.create(walletOtpKey(customerId), walletOtpPurpose(amount), codeHash, expiresAt);
+    let sent = 0;
+    for (const phone of config.walletOtpRecipients) {
+      // eslint-disable-next-line no-await-in-loop
+      const result = await sendOtpWhatsApp(phone, code, WALLET_ADJUST_PURPOSE);
+      logWhatsAppOtpResult(WALLET_ADJUST_PURPOSE, phone, result);
+      if (result.sent) sent++;
+    }
+    if (sent === 0) throw new AppError('Could not send the approval code to the owner\'s WhatsApp. Try again.', 502);
+    return { message: 'An approval code has been sent to the owner\'s WhatsApp.' };
+  }
+
+  public async verifyWalletAdjustOtp(customerId: string, amount: number, code: unknown): Promise<void> {
+    if (!code) throw new AppError('Enter the approval code sent to the owner\'s WhatsApp', 400);
+    const otp = await this.otpCodeRepository.findActive(walletOtpKey(customerId), walletOtpPurpose(amount));
+    if (!otp) throw new AppError('Invalid or expired approval code. Send a new one.', 400);
+    if (!(await bcrypt.compare(String(code).trim(), otp.codeHash))) {
+      await this.otpCodeRepository.incrementAttempts(otp._id.toString());
+      throw new AppError('Incorrect approval code.', 400);
+    }
+    await this.otpCodeRepository.markConsumed(otp._id.toString());
   }
 
   /** Verify (and consume) the code from `requestEnrollmentOtp`. Called from inside

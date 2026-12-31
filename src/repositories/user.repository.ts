@@ -69,7 +69,7 @@ const USER_SELECT = `
   SELECT
     u.id, u.name, u.email, u.password_hash, u.phone, u.phone_verified, u.is_admin, u.is_active,
     u.role, u.is_stall_registration, u.date_of_birth, u.anniversary_date, u.referred_by_phone,
-    u.created_at, u.updated_at,
+    u.marital_status, u.created_at, u.updated_at,
     ${ADDRESS_JSON}
   FROM users u`;
 
@@ -86,6 +86,7 @@ interface UserRow {
   is_stall_registration: boolean;
   date_of_birth: string | null;
   anniversary_date: string | null;
+  marital_status: string | null;
   referred_by_phone: string | null;
   created_at: Date | null;
   updated_at: Date | null;
@@ -118,6 +119,7 @@ const mapUser = (row: UserRow): IUser => ({
   isStallRegistration: toBool(row.is_stall_registration),
   dateOfBirth: dateOnlyToDate(row.date_of_birth),
   anniversaryDate: dateOnlyToDate(row.anniversary_date),
+  maritalStatus: row.marital_status === 'SINGLE' || row.marital_status === 'MARRIED' ? row.marital_status : null,
   referredByPhone: row.referred_by_phone ?? null,
   addresses: Array.isArray(row.addresses)
     ? (row.addresses as Record<string, unknown>[]).map(mapAddress)
@@ -145,6 +147,7 @@ const UPDATABLE_COLUMNS: Record<string, string> = {
   isStallRegistration: 'is_stall_registration',
   dateOfBirth: 'date_of_birth',
   anniversaryDate: 'anniversary_date',
+  maritalStatus: 'marital_status',
   referredByPhone: 'referred_by_phone',
   passwordHash: 'password_hash',
 };

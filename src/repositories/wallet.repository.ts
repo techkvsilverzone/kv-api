@@ -3,7 +3,7 @@ import { query, queryOne, queryRows } from '../infrastructure/postgres/pool';
 import { toBigIntParam, toBool, toDate, toNum } from '../infrastructure/postgres/mapping';
 import { AppError } from '../utils/appError';
 
-export type WalletKind = 'JOINING_BONUS' | 'REFERRAL' | 'ORDER' | 'ADJUSTMENT';
+export type WalletKind = 'JOINING_BONUS' | 'REFERRAL' | 'ORDER' | 'ADJUSTMENT' | 'BIRTHDAY' | 'ANNIVERSARY';
 
 export interface IWalletTransaction {
   _id: string;
@@ -19,6 +19,9 @@ export interface IRewardConfig {
   referralAmount: number;
   joiningBonusEnabled: boolean;
   joiningBonusAmount: number;
+  /** Wallet money added with the birthday / anniversary wish; 0 = the wish only. */
+  birthdayAmount: number;
+  anniversaryAmount: number;
 }
 
 interface TxRow {
@@ -44,6 +47,8 @@ const DEFAULT_REWARDS: IRewardConfig = {
   referralAmount: 100,
   joiningBonusEnabled: false,
   joiningBonusAmount: 100,
+  birthdayAmount: 0,
+  anniversaryAmount: 0,
 };
 
 /**
@@ -130,6 +135,17 @@ export class WalletRepository {
     return (res.rowCount ?? 0) > 0;
   }
 
+  /** True when this customer already got a credit of this kind in the last `days` days (one birthday gift a year). */
+  public async hasRecentCredit(userId: string, kind: WalletKind, days: number): Promise<boolean> {
+    const row = await queryOne<{ id: string }>(
+      `SELECT id FROM wallet_transactions
+       WHERE user_id = $1 AND kind = $2 AND created_at > NOW() - make_interval(days => $3::int)
+       LIMIT 1`,
+      [userId, kind, days],
+    );
+    return row !== null;
+  }
+
   /** True when another account with this mobile already got a joining bonus. */
   public async phoneHadJoiningBonus(phone: string, exceptUserId: string): Promise<boolean> {
     const row = await queryOne(
@@ -146,8 +162,11 @@ export class WalletRepository {
       referral_amount: number;
       joining_bonus_enabled: boolean;
       joining_bonus_amount: number;
+      birthday_amount: number;
+      anniversary_amount: number;
     }>(
-      `SELECT referral_enabled, referral_amount, joining_bonus_enabled, joining_bonus_amount
+      `SELECT referral_enabled, referral_amount, joining_bonus_enabled, joining_bonus_amount,
+              birthday_amount, anniversary_amount
        FROM reward_config WHERE key = 'global'`,
     );
     if (!row) return { ...DEFAULT_REWARDS };
@@ -156,20 +175,25 @@ export class WalletRepository {
       referralAmount: toNum(row.referral_amount),
       joiningBonusEnabled: toBool(row.joining_bonus_enabled),
       joiningBonusAmount: toNum(row.joining_bonus_amount),
+      birthdayAmount: toNum(row.birthday_amount),
+      anniversaryAmount: toNum(row.anniversary_amount),
     };
   }
 
   public async saveRewardConfig(c: IRewardConfig): Promise<IRewardConfig> {
     await query(
-      `INSERT INTO reward_config (key, referral_enabled, referral_amount, joining_bonus_enabled, joining_bonus_amount)
-       VALUES ('global', $1, $2, $3, $4)
+      `INSERT INTO reward_config (key, referral_enabled, referral_amount, joining_bonus_enabled, joining_bonus_amount,
+                                  birthday_amount, anniversary_amount)
+       VALUES ('global', $1, $2, $3, $4, $5, $6)
        ON CONFLICT (key) DO UPDATE SET
          referral_enabled = EXCLUDED.referral_enabled,
          referral_amount = EXCLUDED.referral_amount,
          joining_bonus_enabled = EXCLUDED.joining_bonus_enabled,
          joining_bonus_amount = EXCLUDED.joining_bonus_amount,
+         birthday_amount = EXCLUDED.birthday_amount,
+         anniversary_amount = EXCLUDED.anniversary_amount,
          updated_at = NOW()`,
-      [c.referralEnabled, c.referralAmount, c.joiningBonusEnabled, c.joiningBonusAmount],
+      [c.referralEnabled, c.referralAmount, c.joiningBonusEnabled, c.joiningBonusAmount, c.birthdayAmount, c.anniversaryAmount],
     );
     return this.getRewardConfig();
   }

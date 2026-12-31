@@ -3,6 +3,7 @@ import { UserRepository } from '../repositories/user.repository';
 import { notificationService } from './notification.service';
 import { AppError } from '../utils/appError';
 import Logger from '../utils/logger';
+import { OtpService } from './otp.service';
 
 const inr = (n: number) => `₹${n.toLocaleString('en-IN')}`;
 
@@ -34,6 +35,8 @@ export class WalletService {
       referralAmount: amount(input.referralAmount, current.referralAmount),
       joiningBonusEnabled: input.joiningBonusEnabled === undefined ? current.joiningBonusEnabled : input.joiningBonusEnabled === true,
       joiningBonusAmount: amount(input.joiningBonusAmount, current.joiningBonusAmount),
+      birthdayAmount: amount(input.birthdayAmount, current.birthdayAmount),
+      anniversaryAmount: amount(input.anniversaryAmount, current.anniversaryAmount),
     });
   }
 
@@ -54,11 +57,28 @@ export class WalletService {
   }
 
   /** Admin correction (+ or -); never takes the balance below zero. */
-  public async adjust(userId: string, amount: number, note: string, adminId: string) {
+  private otp = new OtpService();
+
+  private validateAdjust(amount: number, note: string) {
     if (!Number.isFinite(amount) || amount === 0) throw new AppError('Enter a non-zero amount', 400);
+    if (Math.abs(amount) > 100000) throw new AppError('A single change can be at most ₹1,00,000', 400);
     if (!String(note || '').trim()) throw new AppError('Add a note saying why', 400);
+  }
+
+  /** Step 1 of a wallet change: the owners get a code for this customer and amount. */
+  public async requestAdjustOtp(userId: string, amount: number, note: string) {
+    this.validateAdjust(amount, note);
     const balance = await this.wallet.getBalance(userId);
     if (balance + amount < 0) throw new AppError(`The balance is only ${inr(balance)}`, 400);
+    return this.otp.requestWalletAdjustOtp(userId, amount);
+  }
+
+  /** Step 2: the change goes through only with the owners' code for this exact amount. */
+  public async adjust(userId: string, amount: number, note: string, adminId: string, otpCode?: unknown) {
+    this.validateAdjust(amount, note);
+    const balance = await this.wallet.getBalance(userId);
+    if (balance + amount < 0) throw new AppError(`The balance is only ${inr(balance)}`, 400);
+    await this.otp.verifyWalletAdjustOtp(userId, amount, otpCode);
     await this.wallet.credit({
       userId,
       amount: Math.round(amount * 100) / 100,
@@ -67,6 +87,32 @@ export class WalletService {
       createdBy: adminId,
     });
     return this.getWallet(userId);
+  }
+
+  /**
+   * Owner (2026-12-31): money added with the birthday / anniversary wish, sized in admin Settings
+   * (0 = wish only). Once a year per customer; best-effort, never blocks the wishes.
+   */
+  public async creditCelebration(userId: string, kind: 'BIRTHDAY' | 'ANNIVERSARY'): Promise<number> {
+    try {
+      const config = await this.wallet.getRewardConfig();
+      const amount = kind === 'BIRTHDAY' ? config.birthdayAmount : config.anniversaryAmount;
+      if (amount <= 0) return 0;
+      if (await this.wallet.hasRecentCredit(userId, kind, 300)) return 0;
+      const label = kind === 'BIRTHDAY' ? 'birthday' : 'wedding anniversary';
+      const credited = await this.wallet.credit({ userId, amount, kind, note: `Happy ${label} from KV Silver Zone` });
+      if (!credited) return 0;
+      await notificationService.notifyUser(userId, {
+        kind: 'general',
+        title: `A ${label} gift from KV Silver Zone`,
+        body: `${inr(amount)} has been added to your wallet. Use it on your next online order.`,
+        route: '/profile',
+      });
+      return amount;
+    } catch (error) {
+      Logger.error(`[wallet] ${kind} credit for user ${userId} failed: ${String(error)}`);
+      return 0;
+    }
   }
 
   /** New account: best-effort, a failure never blocks the sign-up. */

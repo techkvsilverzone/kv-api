@@ -51,6 +51,10 @@ export class OfflineSaleService {
     // A known mobile links the sale to that customer's account, so it shows in their order history.
     const customer = phone ? await this.userRepository.findByPhone(phone) : null;
     const saleLocation = String(input.saleLocation ?? '').trim();
+    // Owner (2026-12-31): the bill shows the customer's address; with none typed, use their primary saved one.
+    const typedAddress = String(input.customer?.address ?? '').trim();
+    const savedList = customer?.addresses ?? [];
+    const saved = !typedAddress ? savedList.find((a) => a.isDefault) ?? savedList[0] : undefined;
 
     const breakdown = await this.price(input);
     const buyer = resolveBuyerTaxId(input.buyer, breakdown.grandTotal);
@@ -69,10 +73,10 @@ export class OfflineSaleService {
         shippingAddress: {
           name: name || customer?.name || 'Walk-in customer',
           phone,
-          line1: String(input.customer?.address ?? '').trim(),
-          city: '',
-          state: '',
-          pincode: '',
+          line1: saved ? saved.address : typedAddress,
+          city: saved?.city ?? '',
+          state: saved?.state ?? '',
+          pincode: saved?.pincode ?? '',
         },
         paymentMethod,
         paymentStatus: 'Paid',
